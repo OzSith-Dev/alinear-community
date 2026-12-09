@@ -10,8 +10,8 @@ Alinear Community: plan projects against the hours your team really has
 
 Alinear Community is a free, open-source project planner that schedules from work, not from dates. You enter the hours
 each task takes and who does it; an engine running in the browser works out the dates from each person's real calendar,
-shows who is over-allocated across all your projects, and simulates ways out before you commit to one. It never moves
-your plan on its own. Built on AWS Amplify, with almost no server code.
+shows who is over-allocated across all your projects, and simulates ways out before you commit to one. AI on Amazon
+Bedrock drafts a plan from one sentence; you decide. Built on AWS Amplify.
 
 ## Category
 
@@ -54,8 +54,10 @@ public holidays, each person's time off, the share of their day you gave the tas
 
 Around that engine the app answers the questions a team lead asks during a real week:
 
-- **How fast can I get a plan in?** Paste rows from a spreadsheet, drag them into place, and draw a dependency by
-  dragging from one bar to another.
+- **How fast can I get a plan in?** Describe the project in a sentence and a model on Amazon Bedrock drafts the
+  phases, tasks, hours, people and dependencies. The engine schedules the draft before you see it, so the preview
+  already says when it would end and whether it overloads anyone. Or paste rows from a spreadsheet, drag them into
+  place, and draw a dependency by dragging from one bar to another.
 - **Is anyone asked for more hours than they have?** The team load view shows every person, day by day, across all the
   projects of the plan, including people who work part of the week. The conflicts view turns the red cells into sentences: "Ana is asked for 16 hours on an 8 hour
   day, for 5 working days, across projects".
@@ -88,9 +90,16 @@ the browser: the sample plan recalculates in a few milliseconds on every keystro
 full recalculation of a copy of the plan. The browser talks to the Amplify backend directly. A plan is one row in one
 table, with the plan itself as a JSON document.
 
-The only server code is one small route that sends a notice by email through Amazon SES, because a browser cannot be
-trusted with permission to send mail. It reads the plan with the caller's own session, so the same row level security
-applies, and a trigger limits how many notices an account can send in a day.
+The only server code is two small routes for what a browser cannot be trusted with. One sends a notice by email
+through Amazon SES: it reads the plan with the caller's own session, so the same row level security applies. The
+other asks Amazon Nova Lite, through the Bedrock Converse API, to draft a plan. Both record the request in a table
+with the caller's session before doing anything, and a trigger there enforces the daily limit.
+
+The model never touches a plan. Its answer is treated as untrusted text and cut down to a known shape, and because
+small models are poor at arithmetic (asked for six weeks of work for four people, it answered with two), the model
+only reports the duration it read and plain code scales the hours. Then the same engine that schedules everything
+else runs on the draft. The AI proposes, the engine checks it against real capacity, and the person decides, which
+is the rule the whole product follows.
 
 #### The "aha" moment
 
@@ -138,8 +147,9 @@ decision. Next on the list are editing a shared plan together and more dependenc
 
 The app runs on the AWS Amplify free plan: hosting, the managed Postgres, sign-in and the data API. The scheduling
 work, the simulations and the Excel export are done by each visitor's browser, so more users do not mean more
-compute. The one server route runs only when someone sends a notice, and Amazon SES charges a fraction of a cent per
-email.
+compute. The server routes run only when someone sends a notice or asks for a draft. Amazon SES charges a fraction of
+a cent per email, and a draft with Amazon Nova Lite costs about three hundredths of a cent: a thousand drafts are
+roughly 25 cents, and each account is limited to ten a day.
 
 #### About the code
 

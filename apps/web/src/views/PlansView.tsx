@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Clock, FilePlus2, FolderKanban, FolderOpen, Gauge, LayoutDashboard, Plus, Trash2, TriangleAlert, Upload, UserX } from "lucide-react";
-import { MAX_PLANS, createPlan, deletePlan, listPlansWithDocs, type PlanInfo } from "../cloud.ts";
+import { Clock, FilePlus2, FolderKanban, FolderOpen, Gauge, LayoutDashboard, Plus, Sparkles, Trash2, TriangleAlert, Upload, UserX } from "lucide-react";
+import { MAX_PLANS, aiAvailable, createPlan, deletePlan, listPlansWithDocs, type PlanInfo } from "../cloud.ts";
 import { shortDate, type Key, type Lang, type T } from "../i18n.ts";
 import { emptyPlan, hoursText, isPlan, planStats, type Plan, type PlanStats } from "../model.ts";
 import { samplePlan } from "../sample.ts";
 import { loadLocalPlan } from "../store.ts";
 import { todayLocal } from "../timeline.ts";
+import { DraftDialog } from "./DraftDialog.tsx";
 
 type Entry = PlanInfo & { stats: PlanStats | null };
 const TONES = ["teal", "violet", "amber"] as const;
@@ -16,6 +17,10 @@ export function PlansView({ t, lang, onOpen }: { t: T; lang: Lang; onOpen: (id: 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<Key | null>(null);
   const local = useMemo(() => loadLocalPlan(), []);
+  const [canDraft, setCanDraft] = useState(false);
+  const [drafting, setDrafting] = useState(false);
+  useEffect(() => { let on = true; void aiAvailable().then((ok) => { if (on) setCanDraft(ok); }); return () => { on = false; }; }, []);
+  const closeDraft = useCallback(() => setDrafting(false), []);
 
   const refresh = useCallback(async () => {
     const list = await listPlansWithDocs().catch(() => null);
@@ -29,7 +34,8 @@ export function PlansView({ t, lang, onOpen }: { t: T; lang: Lang; onOpen: (id: 
     const r = await createPlan(plan).catch(() => ({ error: "failed" as const }));
     setBusy(false);
     if ("id" in r) onOpen(r.id);
-    else setError(r.error === "limit" ? "planLimit" : "errGeneric");
+    else setDrafting(false);
+    if (!("id" in r)) setError(r.error === "limit" ? "planLimit" : "errGeneric");
   };
 
   const total = useMemo(() => {
@@ -65,12 +71,14 @@ export function PlansView({ t, lang, onOpen }: { t: T; lang: Lang; onOpen: (id: 
         {!full && (
           <div className="dash-actions">
             <button type="button" className="btn primary" disabled={off} onClick={() => void create(emptyPlan(t("createPlan"), todayLocal()))}><Plus size={15} /> {t("createPlan")}</button>
+            {canDraft && <button type="button" className="btn ai" disabled={off} onClick={() => setDrafting(true)}><Sparkles size={15} /> {t("aiCreate")}</button>}
             <button type="button" className="btn" disabled={off} onClick={() => void create(samplePlan(todayLocal(), lang))}><FilePlus2 size={15} /> {t("createSample")}</button>
             {isPlan(local) && <button type="button" className="btn" disabled={off} onClick={() => void create(local)}><Upload size={15} /> {t("importLocal")}</button>}
           </div>
         )}
       </div>
       {error && <div className="notice bad" role="alert">{t(error, { n: MAX_PLANS })}</div>}
+      {drafting && <DraftDialog t={t} lang={lang} busy={busy} onCreate={(plan) => void create(plan)} onClose={closeDraft} />}
 
       <div className="kpis">
         <div className="kpi teal"><span className="kpi-icon"><FolderKanban size={18} /></span><div><span className="kpi-label">{t("kpiPlans")}</span><strong>{count}</strong><span className="kpi-sub">{t("kpiOf", { n: MAX_PLANS })}</span></div></div>

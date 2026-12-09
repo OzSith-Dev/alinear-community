@@ -1,7 +1,9 @@
 import { CalendarRange, Code2, Flame, LineChart, Lock, Play, Share2, Users } from "lucide-react";
 import type { CloudUser } from "../cloud.ts";
 import type { Key, Lang, T } from "../i18n.ts";
+import { isDark, useTheme } from "../theme.ts";
 import { AuthView } from "./AuthView.tsx";
+import { ThemeButton } from "./UserMenu.tsx";
 
 const FEATURES: Array<{ icon: typeof Users; title: Key; body: Key }> = [
   { icon: CalendarRange, title: "landF1", body: "landF1b" },
@@ -21,12 +23,14 @@ const SHOTS: Array<{ file: string; caption: Key }> = [
 export function LandingView({ t, lang, onLang, repo, onUser, onLocal, resetToken, onResetDone }: {
   t: T; lang: Lang; onLang: (l: Lang) => void; repo: string; onUser: (u: CloudUser) => void; onLocal: () => void; resetToken: string | null; onResetDone: () => void;
 }) {
+  const { theme } = useTheme();
   return (
     <div className="landing">
       <header className="top">
         <div className="brand"><img src="/favicon.svg" alt="" width={24} height={24} /><span>Alinear <em>Community</em></span></div>
         <span className="spacer" />
         <a className="btn ghost-link" href={repo} target="_blank" rel="noreferrer"><Code2 size={15} /> GitHub</a>
+        <ThemeButton t={t} />
         <div className="seg" role="group" aria-label="Language">
           <button type="button" className={lang === "en" ? "on" : ""} onClick={() => onLang("en")}>EN</button>
           <button type="button" className={lang === "es" ? "on" : ""} onClick={() => onLang("es")}>ES</button>
@@ -48,10 +52,7 @@ export function LandingView({ t, lang, onLang, repo, onUser, onLocal, resetToken
       </section>
 
       <figure className="shot wide">
-        <picture>
-          <source srcSet="/shots/plan-dark.png" media="(prefers-color-scheme: dark)" />
-          <img src="/shots/plan.png" alt={t("landShotPlan")} loading="lazy" width={1440} height={760} />
-        </picture>
+        <img src={isDark(theme) ? "/shots/plan-dark.png" : "/shots/plan.png"} alt={t("landShotPlan")} loading="lazy" width={1440} height={760} />
         <figcaption>{t("landShotPlan")}</figcaption>
       </figure>
 

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronDown, FolderOpen, KeyRound, Languages, LogOut } from "lucide-react";
+import { ChevronDown, FolderOpen, KeyRound, Languages, LogOut, Palette } from "lucide-react";
+import { setTheme, THEMES, useTheme, type ThemeChoice } from "../theme.ts";
 import { requestReset, type CloudUser } from "../cloud.ts";
 import type { Key, Lang, T } from "../i18n.ts";
 
@@ -10,6 +11,28 @@ export function LangToggle({ lang, onLang, label = "Language" }: { lang: Lang; o
       <button type="button" className={lang === "es" ? "on" : ""} aria-pressed={lang === "es"} onClick={() => onLang("es")}>ES</button>
     </div>
   );
+}
+
+const THEME_KEY: Record<ThemeChoice, Key> = { auto: "themeAuto", light: "themeLight", mist: "themeMist", grey: "themeGrey", black: "themeBlack" };
+
+/** Five round swatches: follow the device, two light themes and two dark ones. */
+export function ThemeSwatches({ t }: { t: T }) {
+  const { choice } = useTheme();
+  return (
+    <div className="swatches" role="group" aria-label={t("theme")}>
+      {THEMES.map((c) => (
+        <button key={c} type="button" className={`swatch ${c}${choice === c ? " on" : ""}`} aria-pressed={choice === c} title={t(THEME_KEY[c])} aria-label={t(THEME_KEY[c])} onClick={() => setTheme(c)} />
+      ))}
+    </div>
+  );
+}
+
+/** One button for visitors without an account: each press moves to the next theme. */
+export function ThemeButton({ t }: { t: T }) {
+  const { choice } = useTheme();
+  const next = THEMES[(THEMES.indexOf(choice) + 1) % THEMES.length]!;
+  const label = `${t("theme")}: ${t(THEME_KEY[choice])}`;
+  return <button type="button" className="icon-btn" title={label} aria-label={label} onClick={() => setTheme(next)}><Palette size={16} /></button>;
 }
 
 /** "Ana María Soto" → "AS"; falls back to the first letter of the email. */
@@ -23,6 +46,7 @@ export function initials(user: CloudUser): string {
 /** The signed-in person in the top bar: who they are, and what they can do with their account. */
 export function UserMenu({ user, t, lang, onLang, onPlans, onSignOut }: { user: CloudUser; t: T; lang: Lang; onLang: (l: Lang) => void; onPlans?: () => void; onSignOut: () => void }) {
   const [open, setOpen] = useState(false);
+  const { choice } = useTheme();
   const [reset, setReset] = useState<"idle" | "sending" | "sent" | Key>("idle");
   const root = useRef<HTMLDivElement>(null);
 
@@ -61,6 +85,10 @@ export function UserMenu({ user, t, lang, onLang, onPlans, onSignOut }: { user: 
           </div>
           {onPlans && <button type="button" role="menuitem" onClick={() => { setOpen(false); onPlans(); }}><FolderOpen size={15} /> {t("backToPlans")}</button>}
           <div className="user-row"><span><Languages size={15} /> {t("language")}</span><LangToggle lang={lang} onLang={onLang} label={t("language")} /></div>
+          <div className="user-row col">
+            <span><Palette size={15} /> {t("theme")}<span className="theme-name">{t(THEME_KEY[choice])}</span></span>
+            <ThemeSwatches t={t} />
+          </div>
           {user.email && <button type="button" role="menuitem" disabled={reset === "sending" || reset === "sent"} onClick={() => void sendReset()}><KeyRound size={15} /> {t("changePassword")}</button>}
           {reset === "sent" && <p className="user-note" role="status">{t("changePasswordSent")}</p>}
           {reset !== "idle" && reset !== "sending" && reset !== "sent" && <p className="user-note bad" role="alert">{t(reset)}</p>}

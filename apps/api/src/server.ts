@@ -1,5 +1,6 @@
 /**
- * The server side of Alinear Community: one endpoint that emails a person their tasks through Amazon SES.
+ * The server side of Alinear Community: the two things a browser cannot be trusted with. One endpoint emails a
+ * person their tasks through Amazon SES; the other asks a model on Amazon Bedrock to draft a plan (see ai.ts).
  *
  * The browser cannot be trusted with mail, so nothing it sends becomes the message. It names a plan and people; the
  * server reads that plan from the backend with the caller's own session (row level security answers only to the
@@ -8,6 +9,8 @@
 
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { SESv2Client, SendEmailCommand } from "@aws-sdk/client-sesv2";
+import { PROMPT_MAX, PROMPT_MIN } from "../../web/src/draft.ts";
+import { draftPlan } from "./ai.ts";
 import { MAX_RECIPIENTS, buildNotice, oneLine, usablePlan, validEmail } from "./mail.ts";
 
 const BACKEND = (process.env.AMPLIFY_BACKEND_URL ?? "").replace(/\/+$/, "");
@@ -15,6 +18,9 @@ const KEY = process.env.AMPLIFY_BACKEND_PUBLISHABLE_KEY ?? "";
 const FROM = process.env.MAIL_FROM ?? "";
 const SITE = (process.env.PUBLIC_URL ?? "").replace(/\/+$/, "");
 const DRY = process.env.MAIL_DRY_RUN === "1";
+/** The Bedrock model that drafts plans, such as amazon.nova-lite-v1:0. Without it the feature is off. */
+const AI_MODEL = (process.env.AI_MODEL ?? "").trim();
+const aiReady = BACKEND !== "" && KEY !== "" && /^[\w.:-]{3,120}$/.test(AI_MODEL);
 const ready = BACKEND !== "" && KEY !== "" && validEmail(FROM) && /^https:\/\/[^\s/]+$/.test(SITE);
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -126,9 +132,42 @@ async function notify(req: IncomingMessage, res: ServerResponse): Promise<void> 
   send(res, 200, { results });
 }
 
+async function draft(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  if (!aiReady) return send(res, 503, { error: "ai_off" });
+  const jwt = /^Bearer (\S+)$/.exec(req.headers.authorization ?? "")?.[1];
+  if (!jwt || jwt.split(".").length !== 3) return send(res, 401, { error: "sign_in" });
+  let input: { prompt?: unknown; lang?: unknown };
+  try { input = (await readJson(req, 4096)) as typeof input; } catch { return send(res, 400, { error: "bad_request" }); }
+  const request = typeof input.prompt === "string" ? input.prompt.replace(/\s+/g, " ").trim() : "";
+  if (request.length < PROMPT_MIN || request.length > PROMPT_MAX) return send(res, 400, { error: "bad_request" });
+
+  // Recording the request as the caller proves the session and applies the daily limit before anything is spent.
+  const recorded = await data(jwt, "ai_drafts", { method: "POST", body: { chars: request.length } });
+  if (recorded.status === 401 || recorded.status === 403) return send(res, 401, { error: "sign_in" });
+  if (recorded.status >= 300) {
+    const message = String((recorded.body as { message?: unknown } | null)?.message ?? "");
+    if (message.includes("daily limit")) return send(res, 429, { error: "limit" });
+    console.error("draft not recorded", recorded.status, message);
+    return send(res, 500, { error: "failed" });
+  }
+  try {
+    const result = await draftPlan(AI_MODEL, request, input.lang === "es" ? "es" : "en");
+    if (!result) return send(res, 502, { error: "bad_draft" });
+    send(res, 200, { draft: result });
+  } catch (e) {
+    const err = e as { name?: string; message?: string };
+    console.error("draft failed", err.name, err.message);
+    send(res, 502, { error: "failed" });
+  }
+}
+
 const server = createServer((req, res) => {
   const path = (req.url ?? "").split("?")[0];
-  if (req.method === "GET" && path === "/api/health") return send(res, 200, { mail: ready });
+  if (req.method === "GET" && path === "/api/health") return send(res, 200, { mail: ready, ai: aiReady });
+  if (req.method === "POST" && path === "/api/draft") {
+    draft(req, res).catch((e: unknown) => { console.error("draft failed", e); if (!res.headersSent) send(res, 500, { error: "failed" }); });
+    return;
+  }
   if (req.method === "POST" && path === "/api/notify") {
     notify(req, res).catch((e: unknown) => { console.error("notify failed", e); if (!res.headersSent) send(res, 500, { error: "failed" }); });
     return;

@@ -9,6 +9,7 @@ change that installs it.
 | `lucide-react` | Icons | 1.89.0 | ISC |
 | `@aws-amplifygen3/backend-client-js` | Client for the AWS Amplify backend: sign-in and the Data API | 1.0.0 | Apache-2.0 |
 | `@aws-sdk/client-sesv2` | Sends notices by email through Amazon SES, from the server in `apps/api` | 3.1187.0 | Apache-2.0 |
+| `@aws-sdk/client-bedrock-runtime` | Asks a model on Amazon Bedrock to draft a plan, from the server in `apps/api` | 3.1188.0 | Apache-2.0 |
 | `@aws-amplifygen3/adapter-nodejs` | Packages the site and the `/api` server for AWS Amplify; run with `npx` at build time, not installed | 1.0.0 | Apache-2.0 |
 | `vite` | Dev server and production build | 8.4.2 | MIT |
 | `@vitejs/plugin-react` | React support in Vite | 6.1.2 | MIT |

@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Alinear Community server: sends task notices by email through Amazon SES. Runs next to the static site on AWS Amplify.",
+  "description": "Alinear Community server: sends task notices by email through Amazon SES and drafts plans with Amazon Bedrock. Runs next to the static site on AWS Amplify.",
   "license": "AGPL-3.0-only",
   "scripts": {
     "build": "vite build",
@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@alinear/scheduling": "0.1.0",
+    "@aws-sdk/client-bedrock-runtime": "^3.1187.0",
     "@aws-sdk/client-sesv2": "^3.1187.0"
   },
   "devDependencies": {

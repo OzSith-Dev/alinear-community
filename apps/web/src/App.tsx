@@ -18,7 +18,7 @@ import { CalendarView } from "./views/CalendarView.tsx";
 import { TimeView } from "./views/TimeView.tsx";
 import { ProgressView } from "./views/ProgressView.tsx";
 import { MemberView } from "./views/MemberView.tsx";
-import { LangToggle, UserMenu } from "./views/UserMenu.tsx";
+import { LangToggle, ThemeButton, UserMenu } from "./views/UserMenu.tsx";
 
 const REPO = "https://github.com/OzSith-Dev/alinear-community";
 
@@ -297,8 +297,10 @@ function Workspace({ initial, cloud, user, readOnly = false, t, lang, onLang, on
     <div className={`app ${readOnly ? "readonly" : ""}`}>
       <header className="top">
         <Brand />
+        <span className="top-sep" aria-hidden="true" />
         {user && <button type="button" className="icon-btn back" title={t("backToPlans")} aria-label={t("backToPlans")} onClick={back}><ChevronLeft size={18} /></button>}
         <span className="plan-name" title={plan.name}>{plan.name}</span>
+        <span className="top-sep" aria-hidden="true" />
         <nav className="tabs" aria-label="Sections">
           {tabs.filter((x) => !readOnly || (x.id !== "settings" && x.id !== "progress")).map((x) => (
             <button key={x.id} type="button" className={tab === x.id ? "on" : ""} aria-current={tab === x.id ? "page" : undefined} onClick={() => setTab(x.id)}>
@@ -317,7 +319,9 @@ function Workspace({ initial, cloud, user, readOnly = false, t, lang, onLang, on
           {statusText}
           {status === "error" && cloudId && <button type="button" className="link" onClick={() => void flush()}>{t("retry")}</button>}
         </span>}
+        {!user && <ThemeButton t={t} />}
         {!user && <LangToggle lang={lang} onLang={onLang} label={t("language")} />}
+        <span className="top-sep" aria-hidden="true" />
         {user ? <UserMenu user={user} t={t} lang={lang} onLang={onLang} onPlans={back} onSignOut={onSignOut} />
         : cloudEnabled ? <button type="button" className="btn primary" onClick={onSignIn}>{t("signIn")}</button> : <span className="badge">{t("localMode")}</span>}
       </header>

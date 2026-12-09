@@ -153,6 +153,7 @@ export function TeamView({ store, t, lang, access }: { store: PlanStore; t: T; l
                   {notices[r.id] !== "sent" && notices[r.id] !== "no_email" && email && <> <a className="link" href={(() => { const m = message(); return mailto(email, m.subject, m.body); })()}>{t("notifyOpenMail")}</a></>}
                 </span>
               )}
+              {notices[r.id] === "sent" && <span className="small muted">{t("ntSentHint")}</span>}
               <div className="card-label">{t("accessTitle")}</div>
               {!access.available ? <span className="small">{t("accessLocal")}</span> : token ? (
                 <div className="card-actions">

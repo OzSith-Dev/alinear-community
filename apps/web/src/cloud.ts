@@ -6,6 +6,7 @@
 
 import { createClient } from "@aws-amplifygen3/backend-client-js";
 import type { Key } from "./i18n.ts";
+import { sanitizeDraft, type Draft } from "./draft.ts";
 import { isPlan, type Plan } from "./model.ts";
 
 const url: string = import.meta.env.AMPLIFY_BACKEND_URL ?? "";
@@ -158,12 +159,32 @@ const toUpdate = (r: UpdateRow, resourceId = ""): Update => ({
 
 export type NoticeStatus = "sent" | "no_email" | "limit" | "address_limit" | "not_allowed" | "failed";
 
-let mail: Promise<boolean> | undefined;
-/** Whether this deployment has the server that emails notices. Asked once; without it the app opens the user's own mail program. */
-export function mailAvailable(): Promise<boolean> {
-  mail ??= !cloudEnabled ? Promise.resolve(false)
-    : fetch("/api/health", { headers: { accept: "application/json" } }).then((r) => (r.ok ? r.json() : null)).then((j: { mail?: unknown } | null) => j?.mail === true).catch(() => false);
-  return mail;
+let health: Promise<{ mail: boolean; ai: boolean }> | undefined;
+/** What the server of this deployment can do. Asked once; a deployment without the server answers no to both. */
+function serverHealth(): Promise<{ mail: boolean; ai: boolean }> {
+  const off = { mail: false, ai: false };
+  health ??= !cloudEnabled ? Promise.resolve(off)
+    : fetch("/api/health", { headers: { accept: "application/json" } }).then((r) => (r.ok ? r.json() : null))
+      .then((j: { mail?: unknown; ai?: unknown } | null) => ({ mail: j?.mail === true, ai: j?.ai === true })).catch(() => off);
+  return health;
+}
+/** Whether notices are emailed by the server; without it the app opens the user's own mail program. */
+export const mailAvailable = (): Promise<boolean> => serverHealth().then((h) => h.mail);
+/** Whether plans can be drafted with AI (Amazon Bedrock, called by the server). */
+export const aiAvailable = (): Promise<boolean> => serverHealth().then((h) => h.ai);
+
+/** Asks the server for a draft of a plan from a description in plain words. Nothing is saved: the caller decides. */
+export async function requestDraft(prompt: string, lang: string): Promise<{ draft: Draft } | { error: "limit" | "sign_in" | "failed" }> {
+  const { data } = await backend().auth.getSession();
+  const token = (data?.session as { access_token?: string } | null | undefined)?.access_token;
+  if (!token) return { error: "sign_in" };
+  const r = await fetch("/api/draft", { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: JSON.stringify({ prompt, lang }), signal: AbortSignal.timeout(70000) }).catch(() => null);
+  if (!r) return { error: "failed" };
+  if (r.status === 429) return { error: "limit" };
+  if (r.status === 401) return { error: "sign_in" };
+  const body = r.ok ? ((await r.json().catch(() => null)) as { draft?: unknown } | null) : null;
+  const draft = sanitizeDraft(body?.draft);
+  return draft ? { draft } : { error: "failed" };
 }
 
 /** Asks the server to email each person their tasks. The server reads the saved plan itself, so save before calling. */

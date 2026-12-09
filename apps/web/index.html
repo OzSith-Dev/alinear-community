@@ -6,6 +6,15 @@
     <title>Alinear Community</title>
     <meta name="description" content="Plan projects in person-hours against each person's real capacity. See over-allocation before it happens." />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <script>
+      // Set the theme before the first paint; src/theme.ts owns the rest.
+      (function () {
+        var t = null;
+        try { t = localStorage.getItem("alinear.theme"); } catch (e) {}
+        if (["light", "mist", "grey", "black"].indexOf(t) < 0) t = matchMedia("(prefers-color-scheme: dark)").matches ? "grey" : "light";
+        document.documentElement.setAttribute("data-theme", t);
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

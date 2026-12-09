@@ -11,9 +11,10 @@ export function mondayOf(date: string): string {
   return addDays(date, 1 - isoWeekday(date));
 }
 
-interface Line { name: string; hours?: number; people?: string; after?: number[]; child?: boolean; milestone?: boolean; done?: number }
+export interface Line { name: string; hours?: number; people?: string; after?: number[]; child?: boolean; milestone?: boolean; done?: number }
 
-function fill(plan: Plan, projectId: string, lines: Line[]): void {
+/** Adds rows to a project: a line without `child` is a top-level row, lines with it go inside the last one. `after` holds row numbers. */
+export function fill(plan: Plan, projectId: string, lines: Line[]): void {
   const ids: string[] = [];
   let last: string | null = null;
   let parent: string | null = null;

@@ -15,6 +15,10 @@ all the projects of the plan. It never moves your plan on its own. You decide.
 
 - **Task grid and Gantt chart.** Type tasks, hours, people and predecessors like in a spreadsheet. Sections, subtasks,
   milestones, progress, undo and redo.
+- **A first draft with AI.** Describe the project in a sentence ("move the ERP to the cloud with 4 people in 6
+  weeks") and a model on Amazon Bedrock proposes phases, tasks, hours, people and dependencies. The engine schedules
+  the draft before you see it, so the preview already says when it would end and whether it asks anyone for more
+  hours than they have. Nothing is created until you accept. Needs an account; 10 drafts a day.
 - **Fast entry.** Paste rows copied from a spreadsheet (name, hours, people), drag a row to move it or to put it
   inside a section, and drag from the end of a bar to another bar to make it wait.
 - **Scheduling from work, not from dates.** You say how many hours a task takes and who does it. Start and finish come
@@ -42,7 +46,7 @@ all the projects of the plan. It never moves your plan on its own. You decide.
   small built-in writer with no dependencies.
 - **Read-only sharing by link**, revocable, for people without an account.
 - **Working week and holidays.** Daily hours, lunch break, a shorter Friday, and Chilean public holidays (optional).
-- **English and Spanish**, light and dark themes.
+- **English and Spanish**, and four themes (light, light grey, dark grey, black) chosen from the user menu.
 - **Accounts are optional.** Without one, the plan stays in your browser. With one, plans are saved in the cloud and
   only you can read them. A forgotten password is recovered by an emailed link.
 - **Works on a phone**, for checking the plan and the conflicts away from the desk.
@@ -60,9 +64,9 @@ week per plan (people can work part of it, not outside it), 1,000 time entries p
 
 ```
 apps/web              React 19 + Vite. The whole app: grid, Gantt, team load, conflicts.
-apps/api              A small Node.js server with one job: emailing notices through Amazon SES.
+apps/api              A small Node.js server for the two things a browser must not do: email and calling the model.
 packages/scheduling   The scheduling engine. TypeScript, no dependencies, no I/O.
-migrations/           The database: four tables, their grants and their row level security policies.
+migrations/           The database: five tables, their grants and their row level security policies.
 amplify.jsonc         AWS Amplify app: static build, the /api server and the managed backend (Postgres, sign-in, Data API).
 ```
 
@@ -83,7 +87,8 @@ sample plan takes a few milliseconds), and the browser talks to the AWS Amplify 
   personal link they hold (their plan without the team's emails, their conversation, and a report on a task that is
   assigned to them). The owner can mark a report as taken but cannot rewrite what the person sent.
 
-The one thing a browser must not do is send email, so that is the only server code (`apps/api`, under `/api`):
+A browser must not send email or hold permission to call a model, so those two things are the only server code
+(`apps/api`, under `/api`). Notices by email:
 
 - The browser names a plan and people, and sends the user's session token. Nothing it sends becomes the message.
 - The server reads the plan from the backend **with that token**, so row level security answers only to the plan's
@@ -93,6 +98,19 @@ The one thing a browser must not do is send email, so that is the only server co
 - It needs three settings: `MAIL_FROM` (an address of a domain verified in Amazon SES), `PUBLIC_URL` (the site's
   address, for the personal links) and an environment role allowed to call `ses:SendEmail` for that identity.
   Without them `/api/health` answers `{"mail": false}` and the app falls back to the mail program.
+
+Drafts with AI:
+
+- The browser sends the description and the session token. The server first records the request in `ai_drafts` with
+  that token: this proves the session, and a trigger refuses the row past 10 drafts a day. Only the length of the
+  description is stored, never its text.
+- The model (Amazon Nova Lite through the Bedrock Converse API) is told to answer with JSON and to treat the
+  description as data, not as instructions. Its answer is still untrusted: `apps/web/src/draft.ts` keeps only what
+  fits a known shape and its limits, on the server and again in the browser.
+- Small models are poor at arithmetic, so the model only says how many weeks the request gave and the code scales
+  the hours to fit them. The plan is then built with the same functions the grid uses and scheduled by the engine.
+- It needs `AI_MODEL` (a Bedrock model id, such as `amazon.nova-lite-v1:0`) and an environment role allowed to call
+  `bedrock:InvokeModel` on that model. Without them the button does not appear.
 
 The engine works in whole minutes and local dates, never floating-point hours or time-zone-shifted days. A person's
 capacity on a day is their calendar, minus time off, times their share of the day on that assignment. A section adds up
