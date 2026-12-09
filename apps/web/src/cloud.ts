@@ -156,6 +156,27 @@ const toUpdate = (r: UpdateRow, resourceId = ""): Update => ({
   date: r.work_date, applied: r.applied, createdAt: r.created_at,
 });
 
+export type NoticeStatus = "sent" | "no_email" | "limit" | "address_limit" | "not_allowed" | "failed";
+
+let mail: Promise<boolean> | undefined;
+/** Whether this deployment has the server that emails notices. Asked once; without it the app opens the user's own mail program. */
+export function mailAvailable(): Promise<boolean> {
+  mail ??= !cloudEnabled ? Promise.resolve(false)
+    : fetch("/api/health", { headers: { accept: "application/json" } }).then((r) => (r.ok ? r.json() : null)).then((j: { mail?: unknown } | null) => j?.mail === true).catch(() => false);
+  return mail;
+}
+
+/** Asks the server to email each person their tasks. The server reads the saved plan itself, so save before calling. */
+export async function sendNotices(planId: string, resourceIds: string[], lang: string, today: string): Promise<Record<string, NoticeStatus> | null> {
+  const { data } = await backend().auth.getSession();
+  const token = (data?.session as { access_token?: string } | null | undefined)?.access_token;
+  if (!token) return null;
+  const r = await fetch("/api/notify", { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: JSON.stringify({ planId, resourceIds, lang, today }) }).catch(() => null);
+  if (!r || !r.ok) return null;
+  const body = (await r.json().catch(() => null)) as { results?: Record<string, NoticeStatus> } | null;
+  return body?.results ?? null;
+}
+
 export const memberUrl = (token: string): string => `${window.location.origin}/?member=${token}`;
 
 /** Personal links of a plan, by resource id. */

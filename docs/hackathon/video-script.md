@@ -34,7 +34,7 @@ Source: https://github.com/OzSith-Dev/alinear-community
 | 1:32 | Tracking tab. Then "Set baseline". Back to Plan to show the second bar | "Tracking compares the hours expected by today with the hours earned, per project, and lists the tasks behind. A baseline remembers the dates I committed to." |
 | 1:50 | Team tab: "Create access link" for one person. Open it in a private window, report 3 hours and a message. Back in Progress: the report, "Take into the plan" | "Each person gets a personal link, with no account, to report hours, progress and problems. I answer, and I decide what goes into the plan." |
 | 2:02 | Settings, "Create link". Open the link in a private window | "A read-only link shows the plan to anyone, without an account." |
-| 2:14 | The two files in `migrations/` on GitHub | "There is no API server. The app talks to the AWS Amplify backend directly: managed Postgres, sign-in and a data API. Row level security decides who reads each row, a trigger enforces the plan limit, a version number catches edits from two tabs, and one function serves the shared link." |
+| 2:14 | The files in `migrations/` on GitHub | "The plan needs no API server. The app talks to the AWS Amplify backend directly: managed Postgres, sign-in and a data API. Row level security decides who reads each row, a trigger enforces the plan limit, a version number catches edits from two tabs, and one function serves the shared link. The only server code sends notices by email through Amazon SES." |
 | 2:35 | Back to the app, toggle Spanish, then the GitHub page | "It is free, open source under the AGPL, in English and Spanish, and runs on the Amplify free plan. The link is in the description. Thanks for watching." |
 
 ## Before recording

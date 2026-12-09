@@ -1,0 +1,19 @@
+{
+  "name": "@alinear/api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Alinear Community server: sends task notices by email through Amazon SES. Runs next to the static site on AWS Amplify.",
+  "license": "AGPL-3.0-only",
+  "scripts": {
+    "build": "vite build",
+    "start": "node dist/server.js"
+  },
+  "dependencies": {
+    "@alinear/scheduling": "0.1.0",
+    "@aws-sdk/client-sesv2": "^3.1187.0"
+  },
+  "devDependencies": {
+    "vite": "8.3.4"
+  }
+}

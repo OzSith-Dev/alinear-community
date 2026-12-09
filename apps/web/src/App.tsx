@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronLeft, Eye, FileSpreadsheet, Redo2, TriangleAlert, Undo2 } from "lucide-react";
-import { cloudEnabled, createMemberLink, currentUser, listMemberLinks, loadPlan, loadShared, removeMemberLink, savePlan, setSharing, signOut, type CloudUser } from "./cloud.ts";
+import { cloudEnabled, createMemberLink, currentUser, listMemberLinks, loadPlan, mailAvailable, sendNotices, loadShared, removeMemberLink, savePlan, setSharing, signOut, type CloudUser } from "./cloud.ts";
 import { downloadPlan } from "./export.ts";
 import { initialLang, saveLang, translator, type Key, type Lang, type T } from "./i18n.ts";
 import { isPlan, overloads as overloadsOf, type Plan } from "./model.ts";
@@ -211,11 +211,16 @@ function Workspace({ initial, cloud, user, readOnly = false, t, lang, onLang, on
     listMemberLinks(cloudId).then((l) => { if (alive && l) setLinks(l); }).catch(() => undefined);
     return () => { alive = false; };
   }, [cloudId, readOnly]);
+  const [canMail, setCanMail] = useState(false);
+  useEffect(() => { if (cloudId && !readOnly) void mailAvailable().then(setCanMail); }, [cloudId, readOnly]);
+  const flushRef = useRef<() => Promise<void>>(async () => undefined);
   const access = useMemo(() => ({
     available: cloudId !== null && !readOnly, links,
+    // The server emails what is saved, so pending changes go first.
+    notify: cloudId && canMail && !readOnly ? async (ids: string[]) => { await flushRef.current(); return sendNotices(cloudId, ids, lang, todayLocal()).catch(() => null); } : null,
     create: async (resourceId: string) => { if (!cloudId) return; const token = await createMemberLink(cloudId, resourceId).catch(() => null); if (token) setLinks((l) => ({ ...l, [resourceId]: token })); },
     revoke: async (resourceId: string) => { if (!cloudId) return; if (await removeMemberLink(cloudId, resourceId).catch(() => false)) setLinks((l) => { const { [resourceId]: _gone, ...rest } = l; return rest; }); },
-  }), [cloudId, readOnly, links]);
+  }), [cloudId, readOnly, links, canMail, lang]);
 
   const flush = useCallback(async () => {
     if (!cloudId || inFlight.current || !pending.current) return;
@@ -275,6 +280,16 @@ function Workspace({ initial, cloud, user, readOnly = false, t, lang, onLang, on
   const tabs: Array<{ id: Tab; label: string; count?: number }> = [
     { id: "plan", label: t("tabPlan") }, { id: "tracking", label: t("tabTracking") }, { id: "calendar", label: t("tabCalendar") }, { id: "team", label: t("tabTeam") }, { id: "time", label: t("tabTime") }, { id: "progress", label: t("tabProgress") }, { id: "conflicts", label: t("tabConflicts"), count: overloads.length }, { id: "settings", label: t("tabSettings") },
   ];
+
+  // Saves whatever is pending and waits for a save already on its way.
+  useEffect(() => {
+    flushRef.current = async () => {
+      for (let i = 0; i < 40 && (pending.current || inFlight.current); i++) {
+        await flush();
+        if (inFlight.current) await new Promise((r) => window.setTimeout(r, 150));
+      }
+    };
+  }, [flush]);
 
   const back = () => { if (!pending.current && !inFlight.current) onBack(); else void flush().then(onBack); };
 

@@ -525,3 +525,6 @@ table.plans tbody tr { transition: background .1s; }
 }
 @media (max-width: 1560px) { .top .tabs ~ .user-menu .user-name { display: none; } .top .tabs ~ .user-menu .user-btn { padding-right: 6px; } .top .tabs button { padding: 7px 11px; } }
 @media (max-width: 1280px) { .top .plan-name { display: none; } }
+.section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 22px 0 8px; }
+.section-head h3 { margin: 0; }
+.ok-text { color: var(--accent); font-weight: 600; }

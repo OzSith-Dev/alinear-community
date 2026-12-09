@@ -26,8 +26,10 @@ all the projects of the plan. It never moves your plan on its own. You decide.
 - **Team progress.** Each person gets a personal link, with no account, to see their own tasks and report hours
   worked, progress and problems. The lead reads the reports, answers in a conversation per task and decides which
   ones go into the plan. Nothing a team member sends changes the plan by itself.
-- **Notices by email.** With a person's email on file, one button opens your mail program with their late, current
-  and coming tasks and their personal link already written. The app itself sends no email.
+- **Notices by email.** With a person's email on file, one button emails them their late, current and coming tasks
+  and their personal link, through Amazon SES, with your address as the reply-to. Up to 30 notices a day per account
+  and 3 per address. Where the mail server is not set up (local mode, your own deployment without SES) the same
+  button opens your mail program with the message already written.
 - **Conflicts, reported and never auto-fixed.** Over-allocations are grouped into periods ("Ana is asked for 16 h on an
   8 h day, 5 working days, 28 h over capacity") with links to the tasks involved.
 - **Suggested ways out.** For each conflict the app tries, on a copy of the plan, making a task wait, lowering a
@@ -58,13 +60,14 @@ week per plan (people can work part of it, not outside it), 1,000 time entries p
 
 ```
 apps/web              React 19 + Vite. The whole app: grid, Gantt, team load, conflicts.
+apps/api              A small Node.js server with one job: emailing notices through Amazon SES.
 packages/scheduling   The scheduling engine. TypeScript, no dependencies, no I/O.
-migrations/           The database: three tables, their grants and their row level security policies.
-amplify.jsonc         AWS Amplify app: static build + managed backend (Postgres, sign-in, Data API).
+migrations/           The database: four tables, their grants and their row level security policies.
+amplify.jsonc         AWS Amplify app: static build, the /api server and the managed backend (Postgres, sign-in, Data API).
 ```
 
-There is no API server. The schedule is recalculated in the browser on every change (the sample plan takes a few
-milliseconds), and the browser talks to the AWS Amplify backend directly:
+There is no API server between the app and its data. The schedule is recalculated in the browser on every change (the
+sample plan takes a few milliseconds), and the browser talks to the AWS Amplify backend directly:
 
 - **Sign-in** is the backend's email and password sign-in.
 - **Storage** is one Postgres table, `plans`, with one row per plan and the plan itself as a JSON document, plus
@@ -80,6 +83,17 @@ milliseconds), and the browser talks to the AWS Amplify backend directly:
   personal link they hold (their plan without the team's emails, their conversation, and a report on a task that is
   assigned to them). The owner can mark a report as taken but cannot rewrite what the person sent.
 
+The one thing a browser must not do is send email, so that is the only server code (`apps/api`, under `/api`):
+
+- The browser names a plan and people, and sends the user's session token. Nothing it sends becomes the message.
+- The server reads the plan from the backend **with that token**, so row level security answers only to the plan's
+  owner. It runs the same engine and builds the notice itself, escaping everything that was typed into the plan.
+- Before sending, it records the notice in the `notices` table with the user's session. A trigger there refuses the
+  row past 30 notices a day per account or 3 per address, so the limits hold however the endpoint is called.
+- It needs three settings: `MAIL_FROM` (an address of a domain verified in Amazon SES), `PUBLIC_URL` (the site's
+  address, for the personal links) and an environment role allowed to call `ses:SendEmail` for that identity.
+  Without them `/api/health` answers `{"mail": false}` and the app falls back to the mail program.
+
 The engine works in whole minutes and local dates, never floating-point hours or time-zone-shifted days. A person's
 capacity on a day is their calendar, minus time off, times their share of the day on that assignment. A section adds up
 its subtasks without counting work twice. A milestone has no work and no duration.
@@ -93,7 +107,8 @@ npm install
 npm run dev          # http://localhost:5173, local mode: the plan is stored in the browser
 npm test             # engine and plan-model tests (Vitest)
 npm run typecheck
-npm run build        # production build in apps/web/dist
+npm run build        # production build: the site in apps/web/dist, the server in apps/api/dist
+npm run dev:api      # the mail server on http://127.0.0.1:3001 (MAIL_DRY_RUN=1 prints notices instead of sending)
 npm run test:e2e     # browser tests of the built app (once: npx playwright install chromium)
 npm run demo:engine  # the engine on its acceptance cases, in the terminal
 ```

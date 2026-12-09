@@ -11,7 +11,7 @@ Alinear Community: plan projects against the hours your team really has
 Alinear Community is a free, open-source project planner that schedules from work, not from dates. You enter the hours
 each task takes and who does it; an engine running in the browser works out the dates from each person's real calendar,
 shows who is over-allocated across all your projects, and simulates ways out before you commit to one. It never moves
-your plan on its own. Built on AWS Amplify with no API server.
+your plan on its own. Built on AWS Amplify, with almost no server code.
 
 ## Category
 
@@ -79,14 +79,18 @@ It is free, open source under the AGPL-3.0, works in English and Spanish, and ca
 
 #### How it uses AWS Amplify
 
-The whole application is an Amplify app: a static React front end and the managed backend that Amplify provisions next
+The whole application is an Amplify app: a React front end and the managed backend that Amplify provisions next
 to it, with Postgres, sign-in and a data API. I built it with the Amplify skill of the AWS Agent Toolkit, which guided
 the structure of the project, the migrations and the sign-in setup.
 
-There is no API server. The scheduling engine is plain TypeScript with no dependencies, and it runs in the browser:
-the sample plan recalculates in a few milliseconds on every keystroke, and each suggested way out is a full
-recalculation of a copy of the plan. The browser talks to the Amplify backend directly. A plan is one row in one
+There is no API server for the plan. The scheduling engine is plain TypeScript with no dependencies, and it runs in
+the browser: the sample plan recalculates in a few milliseconds on every keystroke, and each suggested way out is a
+full recalculation of a copy of the plan. The browser talks to the Amplify backend directly. A plan is one row in one
 table, with the plan itself as a JSON document.
+
+The only server code is one small route that sends a notice by email through Amazon SES, because a browser cannot be
+trusted with permission to send mail. It reads the plan with the caller's own session, so the same row level security
+applies, and a trigger limits how many notices an account can send in a day.
 
 #### The "aha" moment
 
@@ -97,8 +101,8 @@ had nothing left to do.
 The policy says a row belongs to the user who created it, in one line of SQL. The publishable key shipped to the
 browser grants only what the policies allow. The three-plans-per-account limit is a trigger in the same file. Two tabs
 editing the same plan are handled with a version number in the `where` clause of the update. Everything a server would
-have enforced lives in two migration files I can read top to bottom, and the app has one less thing to deploy,
-monitor and pay for.
+have enforced lives in a few migration files I can read top to bottom. The only route I kept is the one that sends
+email, and even its sending limits are a trigger.
 
 Sharing by link was the test of that idea. A visitor has to read a row they do not own, and the tempting fix is a
 policy that opens the table. Instead the table stays owner-only and one database function returns the single plan
@@ -132,9 +136,10 @@ decision. Next on the list are editing a shared plan together and more dependenc
 
 #### What it costs to run
 
-The app runs on the AWS Amplify free plan: static hosting, the managed Postgres, sign-in and the data API, at $0 per
-month at this scale. There is no server process to keep alive. The scheduling work, the simulations and the Excel
-export are done by each visitor's browser, so more users do not mean more compute.
+The app runs on the AWS Amplify free plan: hosting, the managed Postgres, sign-in and the data API. The scheduling
+work, the simulations and the Excel export are done by each visitor's browser, so more users do not mean more
+compute. The one server route runs only when someone sends a notice, and Amazon SES charges a fraction of a cent per
+email.
 
 #### About the code
 

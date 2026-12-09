@@ -1,10 +1,12 @@
 {
-  // AWS Amplify (Gen 3) app: a static web front end plus the managed backend (Postgres, sign-in, Data API).
+  // AWS Amplify (Gen 3) app: a static web front end, a small Node.js server under /api that emails notices through
+  // Amazon SES, and the managed backend (Postgres, sign-in, Data API).
   "name": "alinear-community",
   "deploy": {
     "install": "npm ci",
-    "build": "npm run build",
-    "output_directory": "apps/web/dist"
+    // The adapter runs "npm run build" (web and server) and packages both: /api goes to the server, the rest is static.
+    "build": "npx @aws-amplifygen3/adapter-nodejs@1.0.0 build --entrypoint apps/api/dist/server.js --route /api --static-dir apps/web/dist",
+    "output_directory": ".amplify"
   },
   "spa_fallback": "/index.html",
   "backend": {

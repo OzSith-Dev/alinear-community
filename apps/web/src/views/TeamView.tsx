@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
-import { Copy, KeyRound, Mail, Plus, Trash2, X } from "lucide-react";
-import { memberUrl } from "../cloud.ts";
+import { Copy, KeyRound, Mail, Plus, Send, Trash2, X } from "lucide-react";
+import { memberUrl, type NoticeStatus } from "../cloud.ts";
 import { digest, mailto } from "../team.ts";
 import { isoWeekday, resourceIntervalsOn, totalMinutes } from "@alinear/scheduling";
 import { monthLabel, shortDate, type Lang, type T } from "../i18n.ts";
@@ -12,7 +12,7 @@ import { Cell } from "./PlanView.tsx";
 const CELL_W = 30;
 
 /** Personal links of the plan's people: each one opens that person's tasks, without an account. */
-export interface Access { available: boolean; links: Record<string, string>; create: (resourceId: string) => Promise<void>; revoke: (resourceId: string) => Promise<void> }
+export interface Access { available: boolean; links: Record<string, string>; /** Emails the notices from the server; null where that is not set up, and the app opens the user's mail program. */ notify: ((resourceIds: string[]) => Promise<Record<string, NoticeStatus> | null>) | null; create: (resourceId: string) => Promise<void>; revoke: (resourceId: string) => Promise<void> }
 
 /** Per person and day: minutes asked by every project of the plan, against the minutes the person has. */
 export function TeamView({ store, t, lang, access }: { store: PlanStore; t: T; lang: Lang; access: Access }) {
@@ -27,6 +27,15 @@ export function TeamView({ store, t, lang, access }: { store: PlanStore; t: T; l
   const [badEmail, setBadEmail] = useState<string | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [notices, setNotices] = useState<Record<string, NoticeStatus | "sending">>({});
+  const NOTICE = { sent: "ntSent", no_email: "ntNoEmail", limit: "ntLimit", address_limit: "ntAddressLimit", not_allowed: "ntNotAllowed", failed: "ntFailed" } as const;
+  const notify = async (ids: string[]) => {
+    if (!access.notify || !ids.length) return;
+    setNotices((n) => ({ ...n, ...Object.fromEntries(ids.map((id) => [id, "sending" as const])) }));
+    const r = await access.notify(ids);
+    setNotices((n) => ({ ...n, ...Object.fromEntries(ids.map((id) => [id, r?.[id] ?? ("failed" as const)])) }));
+  };
+  const withEmail = plan.input.resources.filter((r) => plan.contacts?.[r.id]).map((r) => r.id);
   const copy = (key: string, text: string) => { void navigator.clipboard?.writeText(text).then(() => { setCopied(key); window.setTimeout(() => setCopied(null), 2000); }); };
 
   const demand = useMemo(() => {
@@ -112,7 +121,10 @@ export function TeamView({ store, t, lang, access }: { store: PlanStore; t: T; l
         <span><i className="sw low" /> &lt; 40%</span><span><i className="sw mid" /> 40–85%</span><span><i className="sw full" /> 85–100%</span><span><i className="sw over" /> &gt; 100%</span><span><i className="sw off" /> {t("off")}</span>
       </div>
 
-      <h3>{t("team")}</h3>
+      <div className="section-head">
+        <h3>{t("team")}</h3>
+        {access.notify && withEmail.length > 1 && <button type="button" className="btn" data-keep disabled={withEmail.some((id) => notices[id] === "sending")} onClick={() => { if (window.confirm(t("confirmNotifyAll", { n: withEmail.length }))) void notify(withEmail); }}><Send size={14} /> {t("notifyAll")}</button>}
+      </div>
       <div className="cards">
         {plan.input.resources.map((r) => {
           const own = plan.input.absences.filter((a) => a.resourceId === r.id);
@@ -130,10 +142,17 @@ export function TeamView({ store, t, lang, access }: { store: PlanStore; t: T; l
                 onCommit={(v) => { let ok = false; apply((d) => { ok = setEmail(d, r.id, v); if (!ok) return false; }); setBadEmail(ok ? null : r.id); }} />
               {badEmail === r.id && <span className="small bad-text" role="alert">{t("errEmail")}</span>}
               <div className="card-actions">
-                <button type="button" className="btn" data-keep disabled={!email} title={email ? t("notifyHint") : t("notifyNoEmail")} onClick={() => { const m = message(); window.location.href = mailto(email, m.subject, m.body); }}><Mail size={14} /> {t("notify")}</button>
+                <button type="button" className="btn" data-keep disabled={!email || notices[r.id] === "sending"} title={!email ? t("notifyNoEmail") : access.notify ? t("notifyHintSend") : t("notifyHint")}
+                  onClick={() => { if (access.notify) void notify([r.id]); else { const m = message(); window.location.href = mailto(email, m.subject, m.body); } }}>{access.notify ? <Send size={14} /> : <Mail size={14} />} {notices[r.id] === "sending" ? t("notifySending") : t("notify")}</button>
                 <button type="button" className="icon-btn" data-keep title={t("notifyCopy")} aria-label={t("notifyCopy")} onClick={() => { const m = message(); copy(`m-${r.id}`, `${m.subject}\n\n${m.body}`); }}><Copy size={14} /></button>
                 {copied === `m-${r.id}` && <span className="small">{t("shareCopied")}</span>}
               </div>
+              {notices[r.id] && notices[r.id] !== "sending" && (
+                <span className={`small ${notices[r.id] === "sent" ? "ok-text" : "bad-text"}`} role="status">
+                  {t(NOTICE[notices[r.id] as NoticeStatus])}
+                  {notices[r.id] !== "sent" && notices[r.id] !== "no_email" && email && <> <a className="link" href={(() => { const m = message(); return mailto(email, m.subject, m.body); })()}>{t("notifyOpenMail")}</a></>}
+                </span>
+              )}
               <div className="card-label">{t("accessTitle")}</div>
               {!access.available ? <span className="small">{t("accessLocal")}</span> : token ? (
                 <div className="card-actions">
