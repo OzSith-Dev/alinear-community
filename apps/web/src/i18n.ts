@@ -4,7 +4,7 @@ export type Lang = "en" | "es";
 
 const en = {
   tagline: "Plan in person-hours against real capacity",
-  tabPlan: "Plan",
+  tabPlan: "Planning",
   tabTeam: "Team load",
   tabConflicts: "Conflicts",
   tabSettings: "Settings",
@@ -352,7 +352,7 @@ export type Key = keyof typeof en;
 
 const es: Record<Key, string> = {
   tagline: "Planifica en horas-persona contra la capacidad real",
-  tabPlan: "Plan",
+  tabPlan: "Planificación",
   tabTeam: "Carga del equipo",
   tabConflicts: "Conflictos",
   tabSettings: "Configuración",
