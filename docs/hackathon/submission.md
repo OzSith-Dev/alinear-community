@@ -1,7 +1,6 @@
 # Submission: Amplify Your Ideas
 
-Texts for the AWS Builder Center entry. Before publishing: replace `VIDEO_URL` and confirm the repository is public. The article below predates tracking,
-baseline, suggested ways out, worked hours, calendar, Excel export and sharing by link: mention them.
+Texts for the AWS Builder Center entry. Before publishing: replace `VIDEO_URL` and confirm the repository is public.
 
 ## Title
 
@@ -10,9 +9,9 @@ Alinear Community: plan projects against the hours your team really has
 ## Short description (under 512 characters)
 
 Alinear Community is a free, open-source project planner that schedules from work, not from dates. You enter the hours
-each task takes and who does it; a scheduling engine running in the browser works out the dates from each person's real
-calendar and shows who is over-allocated across all your projects, before it happens. It reports conflicts and never
-moves your plan on its own. Built on AWS Amplify with no API server.
+each task takes and who does it; an engine running in the browser works out the dates from each person's real calendar,
+shows who is over-allocated across all your projects, and simulates ways out before you commit to one. It never moves
+your plan on its own. Built on AWS Amplify with no API server.
 
 ## Category
 
@@ -30,7 +29,7 @@ Workplace Efficiency
 
 ## Cover image
 
-`docs/img/plan.png` (1600 × 900). Alternative with more color: `docs/img/team-load.png`.
+`docs/img/plan.png` (1600 × 900). Alternatives: `docs/img/tracking.png`, `docs/img/team-load.png`.
 
 ## Article
 
@@ -49,19 +48,28 @@ two projects and five people does not have one. They have a spreadsheet and a fe
 
 #### What I built
 
-Alinear Community is a small project planner that starts from the other end. You do not type dates. You type how many
-hours a task needs and who does it. A scheduling engine works out when it can actually happen, from the working
-calendar, public holidays, each person's time off, the share of their day you gave the task, and the tasks it has to
-wait for.
+Alinear Community is a project planner that starts from the other end. You do not type dates. You type how many hours
+a task needs and who does it. A scheduling engine works out when it can actually happen, from the working calendar,
+public holidays, each person's time off, the share of their day you gave the task, and the tasks it has to wait for.
 
-Then it answers the question the bars on a timeline never answer: is anyone being asked for more hours than they have?
-The team load view shows every person, day by day, across all the projects of the plan. The conflicts view turns the
-red cells into sentences, such as "Ana is asked for 16 hours on an 8 hour day, for 5 working days, across projects",
-with a link to each task involved.
+Around that engine the app answers the questions a team lead asks during a real week:
+
+- **Is anyone asked for more hours than they have?** The team load view shows every person, day by day, across all the
+  projects of the plan. The conflicts view turns the red cells into sentences: "Ana is asked for 16 hours on an 8 hour
+  day, for 5 working days, across projects".
+- **What can I do about it?** For each conflict the app tries the usual ways out on a copy of the plan (make one task
+  wait for another, lower someone's share of the day, hand the task to someone else) and tells you what each would
+  leave: how many conflicts, how many hours over capacity, and how many days the end date moves. Nothing changes until
+  you press Apply.
+- **Are we where we said we would be?** Tracking compares the hours the plan expected to be done by today with the
+  hours actually earned, gives a schedule index per project, and lists the tasks behind. A baseline remembers the
+  dates you committed to and shows the slip, in days and as a second bar in the Gantt chart.
+- **Where did the hours go?** A time log per task and person, compared with the plan, with an efficiency figure.
+- **Can I show this to someone?** A read-only link that works without an account, a calendar view, and the whole plan
+  as an Excel workbook.
 
 What it deliberately does not do is fix the plan for you. Automatic leveling moves dates behind your back, and the
-person who made the commitments finds out last. Alinear reports. The person in charge decides whether to make one task
-wait, lower someone's share, hand the work over, or accept the overtime knowingly.
+person who made the commitments finds out last. Alinear reports and simulates. The person in charge decides.
 
 It is free, open source under the AGPL-3.0, works in English and Spanish, and can be tried without an account.
 
@@ -69,11 +77,12 @@ It is free, open source under the AGPL-3.0, works in English and Spanish, and ca
 
 The whole application is an Amplify app: a static React front end and the managed backend that Amplify provisions next
 to it, with Postgres, sign-in and a data API. I built it with the Amplify skill of the AWS Agent Toolkit, which guided
-the structure of the project, the migration and the sign-in setup.
+the structure of the project, the migrations and the sign-in setup.
 
-There is no API server. The scheduling engine is plain TypeScript with no dependencies, and it runs in the browser: the
-sample plan recalculates in a few milliseconds on every keystroke. The browser talks to the Amplify backend directly.
-A plan is one row in one table, with the plan itself as a JSON document.
+There is no API server. The scheduling engine is plain TypeScript with no dependencies, and it runs in the browser:
+the sample plan recalculates in a few milliseconds on every keystroke, and each suggested way out is a full
+recalculation of a copy of the plan. The browser talks to the Amplify backend directly. A plan is one row in one
+table, with the plan itself as a JSON document.
 
 #### The "aha" moment
 
@@ -84,16 +93,21 @@ had nothing left to do.
 The policy says a row belongs to the user who created it, in one line of SQL. The publishable key shipped to the
 browser grants only what the policies allow. The three-plans-per-account limit is a trigger in the same file. Two tabs
 editing the same plan are handled with a version number in the `where` clause of the update. Everything a server would
-have enforced now lives in a single migration file of about fifty lines that I can read top to bottom, and the app has
-one less thing to deploy, monitor and pay for.
+have enforced lives in two migration files I can read top to bottom, and the app has one less thing to deploy,
+monitor and pay for.
+
+Sharing by link was the test of that idea. A visitor has to read a row they do not own, and the tempting fix is a
+policy that opens the table. Instead the table stays owner-only and one database function returns the single plan
+whose unguessable token the visitor presents. Deploying it was one command: Amplify applied the new migration and
+published the new build together, in about half a minute.
 
 #### A tip
 
 Put the table, its grants, the row level security switch and every policy in the same migration, and test them as two
 different users before you deploy. The rules only need a role and a function that returns the current user, so they
 can be rehearsed in an in-memory Postgres in seconds. I checked that a second user sees nothing, cannot update or
-delete someone else's plan, cannot insert a plan in someone else's name, and that a stale save changes no rows. Finding
-a hole there costs a minute. Finding it in production costs your users' trust.
+delete someone else's plan, cannot share someone else's plan, and that a stale save changes no rows. Finding a hole
+there costs a minute. Finding it in production costs your users' trust.
 
 A smaller one for Vite users: the backend address and publishable key arrive as build variables without the `VITE_`
 prefix, so inline them with `define` in `vite.config.ts`.
@@ -102,20 +116,21 @@ prefix, so inline them with `define` in `vite.config.ts`.
 
 I learned to pick the shape of the data before the shape of the code. Storing a plan as one document felt like
 cheating until I noticed that the schedule is always recalculated as a whole anyway. One document made saving, undo,
-conflict detection between tabs and the offline mode all trivial.
+conflict detection between tabs, the baseline, the simulations and the offline mode all simple. The Excel export
+follows the same taste: a workbook is a ZIP of XML, so a small writer of my own replaced a dependency.
 
 I also learned to design for the free plan from the start. An unused backend is paused after a week, so the app treats
 the cloud as optional: without it you still get the full planner, saved in your browser.
 
 What I would do differently: I would write the conflicts view first. It is the reason the product exists, and I built
 it after the grid and the Gantt chart, which meant discovering late which numbers people need to see to make a
-decision. Next on the list are sharing a plan with a teammate, more dependency types and per-person calendars.
+decision. Next on the list are editing a shared plan together, more dependency types and per-person calendars.
 
 #### What it costs to run
 
 The app runs on the AWS Amplify free plan: static hosting, the managed Postgres, sign-in and the data API, at $0 per
-month at this scale. There is no server process to keep alive and no build minutes beyond the deploy itself. The
-scheduling work is done by each visitor's browser, so more users do not mean more compute.
+month at this scale. There is no server process to keep alive. The scheduling work, the simulations and the Excel
+export are done by each visitor's browser, so more users do not mean more compute.
 
 #### About the code
 
