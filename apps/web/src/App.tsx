@@ -1,0 +1,270 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Redo2, TriangleAlert, Undo2 } from "lucide-react";
+import { cloudEnabled, currentUser, loadPlan, savePlan, signOut, type CloudUser } from "./cloud.ts";
+import { initialLang, saveLang, translator, type Key, type Lang, type T } from "./i18n.ts";
+import { isPlan, overloads as overloadsOf, type Plan } from "./model.ts";
+import { samplePlan } from "./sample.ts";
+import { loadLocalPlan, saveLocalPlan, usePlanStore } from "./store.ts";
+import { todayLocal } from "./timeline.ts";
+import { AuthView } from "./views/AuthView.tsx";
+import { ConflictsView } from "./views/ConflictsView.tsx";
+import { PlanView } from "./views/PlanView.tsx";
+import { PlansView } from "./views/PlansView.tsx";
+import { SettingsView } from "./views/SettingsView.tsx";
+import { TeamView } from "./views/TeamView.tsx";
+
+const REPO = "https://github.com/OzSith-Dev/alinear-community";
+
+type Session = { s: "checking" } | { s: "anon" } | { s: "local" } | { s: "user"; user: CloudUser };
+interface OpenPlan { id: string; plan: Plan; version: number; nonce: number }
+type Tab = "plan" | "team" | "conflicts" | "settings";
+type SaveStatus = "saved" | "saving" | "error" | "conflict";
+
+function Brand() {
+  return <div className="brand"><img src="/favicon.svg" alt="" width={24} height={24} /><span>Alinear <em>Community</em></span></div>;
+}
+
+function Footer({ t }: { t: T }) {
+  return <footer className="foot"><a href={REPO} target="_blank" rel="noreferrer">{t("openSource")}</a><span>·</span><span>{t("builtOn")}</span></footer>;
+}
+
+/** Tells an open tab that a newer build was deployed, without reloading on its own. */
+function useNewVersion(): boolean {
+  const [stale, setStale] = useState(false);
+  useEffect(() => {
+    if (import.meta.env.DEV) return;
+    const check = async () => {
+      try {
+        const r = await fetch(`/version.json?ts=${Date.now()}`, { cache: "no-store" });
+        if (!r.ok) return;
+        const v = (await r.json()) as { build?: string };
+        if (v.build && v.build !== __BUILD_ID__) setStale(true);
+      } catch { /* offline: try again later */ }
+    };
+    const h = window.setInterval(check, 5 * 60 * 1000);
+    const onVisible = () => { if (document.visibilityState === "visible") void check(); };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => { window.clearInterval(h); document.removeEventListener("visibilitychange", onVisible); };
+  }, []);
+  return stale;
+}
+
+export function App() {
+  const [lang, setLang] = useState<Lang>(initialLang);
+  const t = useMemo(() => translator(lang), [lang]);
+  const changeLang = useCallback((l: Lang) => { setLang(l); saveLang(l); }, []);
+  useEffect(() => { document.documentElement.lang = lang; }, [lang]);
+  const stale = useNewVersion();
+
+  const [session, setSession] = useState<Session>(cloudEnabled ? { s: "checking" } : { s: "local" });
+  const [open, setOpen] = useState<OpenPlan | null>(null);
+  const [opening, setOpening] = useState(false);
+  const [error, setError] = useState<Key | null>(null);
+
+  useEffect(() => {
+    if (!cloudEnabled) return;
+    let alive = true;
+    currentUser().then((user) => { if (alive) setSession(user ? { s: "user", user } : { s: "anon" }); })
+      .catch(() => { if (alive) setSession({ s: "anon" }); });
+    return () => { alive = false; };
+  }, []);
+
+  const openPlan = useCallback(async (id: string) => {
+    setOpening(true); setError(null);
+    const r = await loadPlan(id).catch(() => null);
+    setOpening(false);
+    if (r) setOpen({ id, plan: r.plan, version: r.version, nonce: Date.now() }); else setError("errNetwork");
+  }, []);
+
+  const leave = useCallback(async () => {
+    await signOut().catch(() => undefined);
+    setOpen(null);
+    setSession({ s: "anon" });
+  }, []);
+
+  const localPlan = useMemo(() => {
+    const saved = loadLocalPlan();
+    return isPlan(saved) ? saved : samplePlan(todayLocal(), lang);
+    // The local plan is read once; later language changes must not replace it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const banner = stale && (
+    <div className="banner" role="status">{t("newVersion")} <button type="button" className="link" onClick={() => window.location.reload()}>{t("refresh")}</button></div>
+  );
+
+  if (session.s === "checking") return <div className="center-screen">{t("checking")}</div>;
+  if (session.s === "anon") return <>{banner}<AuthView t={t} onUser={(user) => setSession({ s: "user", user })} onLocal={() => setSession({ s: "local" })} /><Footer t={t} /></>;
+
+  if (session.s === "user" && !open) {
+    return (
+      <>
+        {banner}
+        <header className="top">
+          <Brand />
+          <span className="spacer" />
+          <LangToggle lang={lang} onLang={changeLang} />
+          <span className="account">{session.user.name ?? session.user.email}</span>
+          <button type="button" className="btn" onClick={() => void leave()}>{t("signOut")}</button>
+        </header>
+        {error && <div className="notice bad" role="alert">{t(error)}</div>}
+        {opening ? <div className="center-screen">{t("loading")}</div> : <PlansView t={t} lang={lang} onOpen={(id) => void openPlan(id)} />}
+        <Footer t={t} />
+      </>
+    );
+  }
+
+  return (
+    <>
+      {banner}
+      <Workspace
+        key={open ? `${open.id}:${open.nonce}` : "local"}
+        initial={open ? open.plan : localPlan}
+        cloud={open ? { id: open.id, version: open.version } : null}
+        user={session.s === "user" ? session.user : null}
+        t={t} lang={lang} onLang={changeLang}
+        onBack={() => setOpen(null)}
+        onReload={() => { if (open) void openPlan(open.id); }}
+        onSignIn={() => setSession({ s: "anon" })}
+        onSignOut={() => void leave()}
+      />
+    </>
+  );
+}
+
+function LangToggle({ lang, onLang }: { lang: Lang; onLang: (l: Lang) => void }) {
+  return (
+    <div className="seg" role="group" aria-label="Language">
+      <button type="button" className={lang === "en" ? "on" : ""} onClick={() => onLang("en")}>EN</button>
+      <button type="button" className={lang === "es" ? "on" : ""} onClick={() => onLang("es")}>ES</button>
+    </div>
+  );
+}
+
+function Workspace({ initial, cloud, user, t, lang, onLang, onBack, onReload, onSignIn, onSignOut }: {
+  initial: Plan; cloud: { id: string; version: number } | null; user: CloudUser | null; t: T; lang: Lang; onLang: (l: Lang) => void;
+  onBack: () => void; onReload: () => void; onSignIn: () => void; onSignOut: () => void;
+}) {
+  const store = usePlanStore(initial);
+  const { plan, computed } = store;
+  const [tab, setTab] = useState<Tab>("plan");
+  const [projectId, setProjectId] = useState(plan.input.projects[0]?.id ?? "");
+  const [focusTask, setFocusTask] = useState<string | null>(null);
+  const [status, setStatus] = useState<SaveStatus>("saved");
+
+  // A project can disappear (removed, undo, sample loaded): fall back to the first one.
+  const activeProject = plan.input.projects.some((p) => p.id === projectId) ? projectId : plan.input.projects[0]?.id ?? "";
+  const overloads = useMemo(() => overloadsOf(plan.input, computed.result.conflicts), [plan.input, computed]);
+
+  // ---- saving: this browser, or the account's row with optimistic concurrency ----
+  const version = useRef(cloud?.version ?? 0);
+  const pending = useRef<Plan | null>(null);
+  const inFlight = useRef(false);
+  const lastSaved = useRef(initial);
+  const cloudId = cloud?.id ?? null;
+
+  const flush = useCallback(async () => {
+    if (!cloudId || inFlight.current || !pending.current) return;
+    const doc = pending.current;
+    pending.current = null;
+    inFlight.current = true;
+    setStatus("saving");
+    const r = await savePlan(cloudId, version.current, doc).catch(() => ({ error: "failed" as const }));
+    inFlight.current = false;
+    if ("error" in r) {
+      if (r.error === "failed") pending.current ??= doc;
+      setStatus(r.error === "conflict" ? "conflict" : "error");
+      return;
+    }
+    version.current = r.version;
+    lastSaved.current = doc;
+    if (pending.current) void flush(); else setStatus("saved");
+  }, [cloudId]);
+
+  useEffect(() => {
+    if (plan === lastSaved.current) return;
+    if (!cloudId) {
+      const h = window.setTimeout(() => { setStatus(saveLocalPlan(plan) ? "saved" : "error"); lastSaved.current = plan; }, 300);
+      return () => window.clearTimeout(h);
+    }
+    pending.current = plan;
+    setStatus((s) => (s === "conflict" ? s : "saving"));
+    const h = window.setTimeout(() => void flush(), 1200);
+    return () => window.clearTimeout(h);
+  }, [plan, cloudId, flush]);
+
+  // A plan opened for the first time without an account is written at once, so a reload shows the same plan.
+  useEffect(() => { if (!cloudId) saveLocalPlan(initial); }, [cloudId, initial]);
+
+  useEffect(() => {
+    const warn = (e: BeforeUnloadEvent) => { if (cloudId && (pending.current || inFlight.current)) e.preventDefault(); };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [cloudId]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      const el = e.target as HTMLElement | null;
+      // Inside a field, the browser's own undo of the typed text wins.
+      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT")) return;
+      const k = e.key.toLowerCase();
+      if (k === "z" && !e.shiftKey) { e.preventDefault(); store.undo(); }
+      else if (k === "y" || (k === "z" && e.shiftKey)) { e.preventDefault(); store.redo(); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [store]);
+
+  const leaves = plan.input.tasks.filter((x) => x.kind !== "summary").length;
+  const statusText = status === "saving" ? t("saving") : status === "error" ? t("saveError") : cloudId ? t("saved") : t("savedLocally");
+  const tabs: Array<{ id: Tab; label: string; count?: number }> = [
+    { id: "plan", label: t("tabPlan") }, { id: "team", label: t("tabTeam") }, { id: "conflicts", label: t("tabConflicts"), count: overloads.length }, { id: "settings", label: t("tabSettings") },
+  ];
+
+  return (
+    <div className="app">
+      <header className="top">
+        <Brand />
+        <span className="plan-name" title={plan.name}>{plan.name}</span>
+        <nav className="tabs" aria-label="Sections">
+          {tabs.map((x) => (
+            <button key={x.id} type="button" className={tab === x.id ? "on" : ""} aria-current={tab === x.id ? "page" : undefined} onClick={() => setTab(x.id)}>
+              {x.label}{x.count ? <span className="count">{x.count}</span> : null}
+            </button>
+          ))}
+        </nav>
+        <span className="spacer" />
+        <span className="stats">
+          {leaves} {t("tasks")} · {plan.input.resources.length} {t("people")} · {t("recalculated")} {computed.elapsedMs < 10 ? computed.elapsedMs.toFixed(1) : Math.round(computed.elapsedMs)} ms
+        </span>
+        <button type="button" className="icon-btn" disabled={!store.canUndo} title={t("undo")} aria-label={t("undo")} onClick={store.undo}><Undo2 size={16} /></button>
+        <button type="button" className="icon-btn" disabled={!store.canRedo} title={t("redo")} aria-label={t("redo")} onClick={store.redo}><Redo2 size={16} /></button>
+        <span className={`save ${status}`} role="status">
+          {statusText}
+          {status === "error" && cloudId && <button type="button" className="link" onClick={() => void flush()}>{t("retry")}</button>}
+        </span>
+        <LangToggle lang={lang} onLang={onLang} />
+        {user ? (
+          <>
+            <button type="button" className="btn" onClick={() => { if (!pending.current && !inFlight.current) onBack(); else void flush().then(onBack); }}>{t("backToPlans")}</button>
+            <button type="button" className="btn" onClick={onSignOut} title={user.email ?? undefined}>{t("signOut")}</button>
+          </>
+        ) : cloudEnabled ? <button type="button" className="btn primary" onClick={onSignIn}>{t("signIn")}</button> : <span className="badge">{t("localMode")}</span>}
+      </header>
+
+      {status === "conflict" && (
+        <div className="banner bad" role="alert"><TriangleAlert size={15} /> {t("saveConflict")} <button type="button" className="link" onClick={onReload}>{t("reload")}</button></div>
+      )}
+      {!computed.result.ok && <div className="banner bad" role="alert"><TriangleAlert size={15} /> {t("errEngine")}</div>}
+
+      <main className="main">
+        {tab === "plan" && activeProject && <PlanView store={store} projectId={activeProject} onProject={(id) => { setProjectId(id); setFocusTask(null); }} overloads={overloads} focusTask={focusTask} t={t} lang={lang} />}
+        {tab === "team" && <TeamView store={store} t={t} lang={lang} />}
+        {tab === "conflicts" && <ConflictsView plan={plan} overloads={overloads} t={t} lang={lang} onGoTo={(pid, tid) => { setProjectId(pid); setFocusTask(tid); setTab("plan"); }} />}
+        {tab === "settings" && <SettingsView store={store} t={t} lang={lang} onLang={onLang} />}
+      </main>
+      <Footer t={t} />
+    </div>
+  );
+}

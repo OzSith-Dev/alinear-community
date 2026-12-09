@@ -1,0 +1,27 @@
+{
+  "name": "alinear-community",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Capacity-aware project planning in person-hours. Open edition of Alinear PM, built on AWS Amplify.",
+  "license": "AGPL-3.0-only",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p apps/web/tsconfig.json --noEmit",
+    "dev": "npm run dev -w @alinear/web",
+    "build": "npm run build -w @alinear/web",
+    "demo:engine": "node --experimental-strip-types packages/scheduling/demo/demo.ts"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.4",
+    "typescript": "7.0.2",
+    "vitest": "5.0.3"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "name": "@alinear/web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Alinear Community web app: grid, Gantt and team load on top of the scheduling engine running in the browser.",
+  "license": "AGPL-3.0-only",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@alinear/scheduling": "0.1.0",
+    "@aws-amplifygen3/backend-client-js": "^1.0.0",
+    "lucide-react": "^1.54.0",
+    "react": "19.3.0",
+    "react-dom": "19.3.0"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.1.2",
+    "vite": "8.3.4"
+  }
+}

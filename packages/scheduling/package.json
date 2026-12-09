@@ -1,0 +1,12 @@
+{
+  "name": "@alinear/scheduling",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Deterministic scheduling engine: calendars, capacity, distribution of person-hours, dependencies and conflicts. No external dependencies, no I/O.",
+  "type": "module",
+  "license": "AGPL-3.0-only",
+  "exports": {
+    ".": "./src/index.ts",
+    "./fixtures": "./src/fixtures.ts"
+  }
+}

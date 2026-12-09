@@ -1,0 +1,23 @@
+{
+  // AWS Amplify (Gen 3) app: a static web front end plus the managed backend (Postgres, sign-in, Data API).
+  "name": "alinear-community",
+  "deploy": {
+    "install": "npm ci",
+    "build": "npm run build",
+    "output_directory": "apps/web/dist"
+  },
+  "spa_fallback": "/index.html",
+  "backend": {
+    "auth": {
+      "appName": "Alinear Community",
+      "emailAndPassword": {
+        "enabled": true,
+        "minPasswordLength": 8
+      }
+    }
+  },
+  "env": {
+    "preview": {},
+    "production": {}
+  }
+}
