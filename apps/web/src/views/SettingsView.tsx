@@ -76,7 +76,7 @@ export function SettingsView({ store, t, lang, onLang, share }: { store: PlanSto
 
       <div className="form-row actions">
         <button type="button" className="btn" onClick={() => { if (window.confirm(t("confirmSample"))) replace(samplePlan(todayLocal(), lang)); }}>{t("loadSample")}</button>
-        <button type="button" className="btn" onClick={() => { if (window.confirm(t("confirmSample"))) replace(emptyPlan(plan.name, todayLocal())); }}>{t("newPlan")}</button>
+        <button type="button" className="btn" onClick={() => { if (window.confirm(t("confirmEmpty"))) replace(emptyPlan(plan.name, todayLocal())); }}>{t("newPlan")}</button>
       </div>
     </div>
   );

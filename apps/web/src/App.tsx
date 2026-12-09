@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Eye, FileSpreadsheet, Redo2, TriangleAlert, Undo2 } from "lucide-react";
+import { ChevronLeft, Eye, FileSpreadsheet, Redo2, TriangleAlert, Undo2 } from "lucide-react";
 import { cloudEnabled, createMemberLink, currentUser, listMemberLinks, loadPlan, loadShared, removeMemberLink, savePlan, setSharing, signOut, type CloudUser } from "./cloud.ts";
 import { downloadPlan } from "./export.ts";
 import { initialLang, saveLang, translator, type Key, type Lang, type T } from "./i18n.ts";
@@ -18,6 +18,7 @@ import { CalendarView } from "./views/CalendarView.tsx";
 import { TimeView } from "./views/TimeView.tsx";
 import { ProgressView } from "./views/ProgressView.tsx";
 import { MemberView } from "./views/MemberView.tsx";
+import { LangToggle, UserMenu } from "./views/UserMenu.tsx";
 
 const REPO = "https://github.com/OzSith-Dev/alinear-community";
 
@@ -146,9 +147,7 @@ export function App() {
         <header className="top">
           <Brand />
           <span className="spacer" />
-          <LangToggle lang={lang} onLang={changeLang} />
-          <span className="account">{session.user.name ?? session.user.email}</span>
-          <button type="button" className="btn" onClick={() => void leave()}>{t("signOut")}</button>
+          <UserMenu user={session.user} t={t} lang={lang} onLang={changeLang} onSignOut={() => void leave()} />
         </header>
         {error && <div className="notice bad" role="alert">{t(error)}</div>}
         {opening ? <div className="center-screen">{t("loading")}</div> : <PlansView t={t} lang={lang} onOpen={(id) => void openPlan(id)} />}
@@ -172,15 +171,6 @@ export function App() {
         onSignOut={() => void leave()}
       />
     </>
-  );
-}
-
-function LangToggle({ lang, onLang }: { lang: Lang; onLang: (l: Lang) => void }) {
-  return (
-    <div className="seg" role="group" aria-label="Language">
-      <button type="button" className={lang === "en" ? "on" : ""} onClick={() => onLang("en")}>EN</button>
-      <button type="button" className={lang === "es" ? "on" : ""} onClick={() => onLang("es")}>ES</button>
-    </div>
   );
 }
 
@@ -286,10 +276,13 @@ function Workspace({ initial, cloud, user, readOnly = false, t, lang, onLang, on
     { id: "plan", label: t("tabPlan") }, { id: "tracking", label: t("tabTracking") }, { id: "calendar", label: t("tabCalendar") }, { id: "team", label: t("tabTeam") }, { id: "time", label: t("tabTime") }, { id: "progress", label: t("tabProgress") }, { id: "conflicts", label: t("tabConflicts"), count: overloads.length }, { id: "settings", label: t("tabSettings") },
   ];
 
+  const back = () => { if (!pending.current && !inFlight.current) onBack(); else void flush().then(onBack); };
+
   return (
     <div className={`app ${readOnly ? "readonly" : ""}`}>
       <header className="top">
         <Brand />
+        {user && <button type="button" className="icon-btn back" title={t("backToPlans")} aria-label={t("backToPlans")} onClick={back}><ChevronLeft size={18} /></button>}
         <span className="plan-name" title={plan.name}>{plan.name}</span>
         <nav className="tabs" aria-label="Sections">
           {tabs.filter((x) => !readOnly || (x.id !== "settings" && x.id !== "progress")).map((x) => (
@@ -309,13 +302,9 @@ function Workspace({ initial, cloud, user, readOnly = false, t, lang, onLang, on
           {statusText}
           {status === "error" && cloudId && <button type="button" className="link" onClick={() => void flush()}>{t("retry")}</button>}
         </span>}
-        <LangToggle lang={lang} onLang={onLang} />
-        {user ? (
-          <>
-            <button type="button" className="btn" onClick={() => { if (!pending.current && !inFlight.current) onBack(); else void flush().then(onBack); }}>{t("backToPlans")}</button>
-            <button type="button" className="btn" onClick={onSignOut} title={user.email ?? undefined}>{t("signOut")}</button>
-          </>
-        ) : cloudEnabled ? <button type="button" className="btn primary" onClick={onSignIn}>{t("signIn")}</button> : <span className="badge">{t("localMode")}</span>}
+        {!user && <LangToggle lang={lang} onLang={onLang} label={t("language")} />}
+        {user ? <UserMenu user={user} t={t} lang={lang} onLang={onLang} onPlans={back} onSignOut={onSignOut} />
+        : cloudEnabled ? <button type="button" className="btn primary" onClick={onSignIn}>{t("signIn")}</button> : <span className="badge">{t("localMode")}</span>}
       </header>
 
       {status === "conflict" && (

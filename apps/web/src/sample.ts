@@ -42,7 +42,7 @@ function fill(plan: Plan, projectId: string, lines: Line[]): void {
 export function samplePlan(today: string, lang: "en" | "es" = "en"): Plan {
   const es = lang === "es";
   const start = addDays(mondayOf(today), -14);
-  const plan = emptyPlan(es ? "Plan de ejemplo" : "Sample plan", start);
+  const plan = emptyPlan(es ? "Planificación de ejemplo" : "Sample plan", start);
   for (const name of ["Ana Rojas", "Beto Díaz", "Carla Soto", "Diego Fuentes"]) addPerson(plan, name);
   const [ana, , carla] = plan.input.resources;
 

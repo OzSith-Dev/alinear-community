@@ -86,7 +86,7 @@ test("dragging from the end of a bar to another bar makes the second task wait",
 
 test("a part-time person has fewer hours in the team load", async ({ page }) => {
   await openSample(page);
-  await page.getByRole("button", { name: "Team load" }).click();
+  await page.getByRole("button", { name: "Team", exact: true }).click();
   const card = page.locator(".card").first();
   await card.getByLabel("Hours per day").fill("4");
   await card.getByLabel("Hours per day").press("Enter");
@@ -110,7 +110,7 @@ test("the app fits a phone without sideways scrolling of the page", async ({ pag
 
 test("the team keeps emails and reasons for time off, and progress lists each person's tasks", async ({ page }) => {
   await openSample(page);
-  await page.getByRole("button", { name: "Team load" }).click();
+  await page.getByRole("button", { name: "Team", exact: true }).click();
   const card = page.locator(".card").first();
   await expect(card.getByRole("button", { name: "Notify" })).toBeDisabled();
   await card.getByLabel("Email").fill("not an address");
