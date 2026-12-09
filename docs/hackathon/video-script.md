@@ -15,7 +15,7 @@ Target length 2:30, hard limit 3:00. Screen recording of the live app with voice
 ```
 #AWSAmplifyCompetition Alinear Community is a free, open-source project planner that schedules from work, not from
 dates, and shows who is over-allocated across all your projects before it happens. Built on AWS Amplify.
-Live app: LIVE_APP_URL
+Live app: https://alinear-community.amplify.app
 Source: https://github.com/OzSith-Dev/alinear-community
 ```
 

@@ -14,6 +14,7 @@ import {
 export const MAX_PROJECTS = 3;
 export const MAX_TASKS = 200;
 export const MAX_PEOPLE = 20;
+export const MAX_TIME_ENTRIES = 1000;
 export const TENANT = "plan";
 export const CALENDAR_ID = "cal";
 
@@ -30,11 +31,21 @@ export interface WorkSettings {
   holidays: "CL" | "none";
 }
 
+/** Hours actually worked by one person on one task on one day. Separate from the plan: logging time never moves it. */
+export interface TimeEntry { id: string; date: string; taskId: string; resourceId: string; minutes: number; note: string; overtime: boolean }
+
+/** A snapshot of the dates of every scheduled task on the day it was taken. */
+export interface Baseline { takenOn: string; tasks: Record<string, { start: string; finish: string }> }
+
 export interface Plan {
   schema: 1;
   name: string;
   settings: WorkSettings;
   input: ScheduleInput;
+  /** Dates committed at some point, to compare the current plan against. */
+  baseline?: Baseline;
+  /** Time log; absent in plans saved before it existed. */
+  timeLog?: TimeEntry[];
   /** Counter for new ids. */
   seq: number;
 }
@@ -156,6 +167,7 @@ function dropTasks(plan: Plan, gone: Set<string>): void {
   plan.input.tasks = plan.input.tasks.filter((t) => !gone.has(t.id));
   plan.input.assignments = plan.input.assignments.filter((a) => !gone.has(a.taskId));
   plan.input.dependencies = plan.input.dependencies.filter((d) => !gone.has(d.predecessorId) && !gone.has(d.successorId));
+  if (plan.timeLog) plan.timeLog = plan.timeLog.filter((e) => !gone.has(e.taskId));
 }
 
 // ------------------------------------------------------------------ tasks
@@ -171,6 +183,21 @@ export function addTask(plan: Plan, projectId: string, afterId?: string | null, 
   plan.input.tasks.push(task);
   list.splice(at, 0, task);
   renumber(list);
+  return id;
+}
+
+/** Adds a task as the first subtask of `parentId`, which becomes (or stays) a section. Returns null at the plan limit. */
+export function addTaskInside(plan: Plan, parentId: string, name = ""): string | null {
+  const parent = find(plan, parentId);
+  if (!parent || parent.kind === "milestone" || plan.input.tasks.length >= MAX_TASKS) return null;
+  const id = nextId(plan, "t");
+  const task: Task = { id, tenantId: TENANT, projectId: parent.projectId, kind: "task", name, workMinutes: 0, order: 0, parentId };
+  const list = siblings(plan, task);
+  plan.input.tasks.push(task);
+  list.unshift(task);
+  renumber(list);
+  syncKind(plan, parentId);
+  dropOwnSummaryLinks(plan);
   return id;
 }
 
@@ -381,6 +408,7 @@ export function renamePerson(plan: Plan, id: string, name: string): void {
 export function removePerson(plan: Plan, id: string): void {
   plan.input.resources = plan.input.resources.filter((r) => r.id !== id);
   plan.input.absences = plan.input.absences.filter((a) => a.resourceId !== id);
+  if (plan.timeLog) plan.timeLog = plan.timeLog.filter((e) => e.resourceId !== id);
   const touched = new Set(plan.input.assignments.filter((a) => a.resourceId === id).map((a) => a.taskId));
   plan.input.assignments = plan.input.assignments.filter((a) => a.resourceId !== id);
   for (const taskId of touched) { const t = find(plan, taskId); if (t) shareWork(plan, t); }
@@ -479,4 +507,87 @@ export function parseHours(v: string): number | null {
   const m = /^\s*(\d+(?:[.,]\d+)?)\s*h?\s*$/i.exec(v);
   if (!m) return v.trim() === "" ? 0 : null;
   return Math.round(Number(m[1]!.replace(",", ".")) * 60);
+}
+
+/** Figures of one plan for the list of plans: size, work, progress weighted by hours, dates and what needs attention. */
+export interface PlanStats {
+  projects: number; tasks: number; people: number;
+  workMinutes: number;
+  /** 0–100, weighted by the hours of each task. */
+  progress: number;
+  start: string | null; finish: string | null;
+  conflicts: number;
+  /** Tasks with hours and nobody assigned: they cannot be scheduled. */
+  unassigned: number;
+}
+
+export function planStats(plan: Plan): PlanStats {
+  const { result } = compute(plan);
+  const leaves = plan.input.tasks.filter((t) => t.kind === "task");
+  const assigned = new Set(plan.input.assignments.map((a) => a.taskId));
+  let work = 0, done = 0, start: string | null = null, finish: string | null = null;
+  for (const t of leaves) { work += t.workMinutes; done += t.workMinutes * (t.percentComplete ?? 0); }
+  for (const s of Object.values(result.tasks)) {
+    if (s.start && (!start || s.start < start)) start = s.start;
+    if (s.finish && (!finish || s.finish > finish)) finish = s.finish;
+  }
+  return {
+    projects: plan.input.projects.length, tasks: plan.input.tasks.filter((t) => t.kind !== "summary").length, people: plan.input.resources.length,
+    workMinutes: work, progress: work > 0 ? Math.round(done / work) : 0, start, finish,
+    conflicts: overloads(plan.input, result.conflicts).length,
+    unassigned: leaves.filter((t) => t.workMinutes > 0 && !assigned.has(t.id)).length,
+  };
+}
+
+// ------------------------------------------------------------------ time log
+
+export type TimeEntryError = "task" | "person" | "date" | "hours" | "limit";
+
+/** Logs worked time on a task (not on a section or a milestone). Up to 24 h per entry, in whole minutes. */
+export function addTimeEntry(plan: Plan, e: { date: string; taskId: string; resourceId: string; minutes: number; note?: string; overtime?: boolean }): TimeEntryError | null {
+  const task = find(plan, e.taskId);
+  if (!task || task.kind !== "task") return "task";
+  if (!plan.input.resources.some((r) => r.id === e.resourceId)) return "person";
+  if (!isLocalDate(e.date)) return "date";
+  if (!Number.isInteger(e.minutes) || e.minutes <= 0 || e.minutes > 24 * 60) return "hours";
+  const log = (plan.timeLog ??= []);
+  if (log.length >= MAX_TIME_ENTRIES) return "limit";
+  log.push({ id: nextId(plan, "h"), date: e.date, taskId: e.taskId, resourceId: e.resourceId, minutes: e.minutes, note: (e.note ?? "").trim().slice(0, 200), overtime: e.overtime === true });
+  return null;
+}
+
+export function removeTimeEntry(plan: Plan, id: string): void {
+  if (plan.timeLog) plan.timeLog = plan.timeLog.filter((e) => e.id !== id);
+}
+
+export interface TimeReport {
+  loggedMinutes: number; overtimeMinutes: number;
+  /** Hours of the tasks of the plan (or of one project). */
+  plannedMinutes: number;
+  byPerson: Array<{ resourceId: string; planned: number; logged: number; overtime: number }>;
+  /** Tasks with time logged, in plan order. */
+  byTask: Array<{ taskId: string; projectId: string; planned: number; logged: number }>;
+}
+
+/** Worked hours against planned hours, for the whole plan or one project. Planned per person is their share of each task. */
+export function timeReport(plan: Plan, projectId?: string): TimeReport {
+  const tasks = plan.input.tasks.filter((t) => t.kind === "task" && (!projectId || t.projectId === projectId));
+  const inScope = new Set(tasks.map((t) => t.id));
+  const log = (plan.timeLog ?? []).filter((e) => inScope.has(e.taskId));
+  const people = new Map<string, TimeReport["byPerson"][number]>(plan.input.resources.map((r) => [r.id, { resourceId: r.id, planned: 0, logged: 0, overtime: 0 }]));
+  for (const a of plan.input.assignments) { const p = people.get(a.resourceId); if (p && inScope.has(a.taskId)) p.planned += a.workMinutes ?? 0; }
+  const perTask = new Map<string, number>();
+  let logged = 0, overtime = 0;
+  for (const e of log) {
+    logged += e.minutes;
+    if (e.overtime) overtime += e.minutes;
+    perTask.set(e.taskId, (perTask.get(e.taskId) ?? 0) + e.minutes);
+    const p = people.get(e.resourceId);
+    if (p) { p.logged += e.minutes; if (e.overtime) p.overtime += e.minutes; }
+  }
+  return {
+    loggedMinutes: logged, overtimeMinutes: overtime, plannedMinutes: tasks.reduce((n, t) => n + t.workMinutes, 0),
+    byPerson: [...people.values()].filter((p) => p.planned > 0 || p.logged > 0),
+    byTask: tasks.filter((t) => perTask.has(t.id)).map((t) => ({ taskId: t.id, projectId: t.projectId, planned: t.workMinutes, logged: perTask.get(t.id)! })),
+  };
 }

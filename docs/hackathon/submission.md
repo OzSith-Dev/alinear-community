@@ -1,7 +1,7 @@
 # Submission: Amplify Your Ideas
 
-Texts for the AWS Builder Center entry. Replace the three placeholders in capitals before publishing:
-`LIVE_APP_URL`, `VIDEO_URL`, and confirm the repository is public.
+Texts for the AWS Builder Center entry. Before publishing: replace `VIDEO_URL` and confirm the repository is public. The article below predates tracking,
+baseline, suggested ways out, worked hours, calendar, Excel export and sharing by link: mention them.
 
 ## Title
 
@@ -24,7 +24,7 @@ Workplace Efficiency
 
 ## Links
 
-- Live app: LIVE_APP_URL
+- Live app: https://alinear-community.amplify.app
 - Source code: https://github.com/OzSith-Dev/alinear-community (AGPL-3.0)
 - Demo video: VIDEO_URL
 
@@ -122,7 +122,7 @@ scheduling work is done by each visitor's browser, so more users do not mean mor
 The scheduling engine was first written by me for a separate commercial product and is published here for the first
 time. The web application, the data model, the database and the Amplify setup were written for this competition.
 
-- Live app: LIVE_APP_URL
+- Live app: https://alinear-community.amplify.app
 - Source code: https://github.com/OzSith-Dev/alinear-community
 - Demo video: VIDEO_URL
 - Category: Workplace Efficiency

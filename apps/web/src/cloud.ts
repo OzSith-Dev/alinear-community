@@ -73,11 +73,33 @@ export async function listPlans(): Promise<PlanInfo[] | null> {
   return (data as PlanRow[]).map((r) => ({ id: r.id, name: r.name, version: r.version, updatedAt: r.updated_at }));
 }
 
-export async function loadPlan(id: string): Promise<{ plan: Plan; version: number } | null> {
-  const { data, error } = await backend().from("plans").select("id, name, version, updated_at, doc").eq("id", id).maybeSingle();
-  const row = data as PlanRow | null;
+/** The account has at most MAX_PLANS plans, so the list can carry each document to show its figures. */
+export async function listPlansWithDocs(): Promise<Array<PlanInfo & { plan: Plan | null }> | null> {
+  const { data, error } = await backend().from("plans").select("id, name, version, updated_at, doc").order("updated_at", { ascending: false });
+  if (error) return null;
+  return (data as PlanRow[]).map((r) => ({ id: r.id, name: r.name, version: r.version, updatedAt: r.updated_at, plan: isPlan(r.doc) ? r.doc : null }));
+}
+
+export async function loadPlan(id: string): Promise<{ plan: Plan; version: number; shareToken: string | null } | null> {
+  const { data, error } = await backend().from("plans").select("id, name, version, updated_at, doc, share_token").eq("id", id).maybeSingle();
+  const row = data as (PlanRow & { share_token?: string | null }) | null;
   if (error || !row || !isPlan(row.doc)) return null;
-  return { plan: row.doc, version: row.version };
+  return { plan: row.doc, version: row.version, shareToken: row.share_token ?? null };
+}
+
+/** Turns the read-only link of a plan on (a new random token) or off. The version is not touched: it is not an edit. */
+export async function setSharing(id: string, on: boolean): Promise<{ token: string | null } | { error: true }> {
+  const token = on ? crypto.randomUUID() : null;
+  const { data, error } = await backend().from("plans").update({ share_token: token }).eq("id", id).select("id");
+  return error || !(data as unknown[] | null)?.length ? { error: true } : { token };
+}
+
+/** A plan shared by link, for a visitor with or without an account. Null when the link is not shared (any more). */
+export async function loadShared(token: string): Promise<Plan | null> {
+  if (!cloudEnabled || !/^[0-9a-f-]{36}$/i.test(token)) return null;
+  const { data, error } = await backend().rpc("shared_plan", { token });
+  const row = (Array.isArray(data) ? data[0] : data) as { doc?: unknown } | null | undefined;
+  return !error && row && isPlan(row.doc) ? row.doc : null;
 }
 
 /** Creates a plan; `limit` when the account already has MAX_PLANS (the database enforces it too). */

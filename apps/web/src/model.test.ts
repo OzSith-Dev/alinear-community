@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   MAX_PROJECTS, MAX_TASKS, addPerson, addProject, addTask, compute, conflictedTasks, emptyPlan, indent, isPlan, moveTask, outdent, overloads, parseHours, parsePeople,
   peopleText, predecessorsText, removePerson, removeTask, rowsOf, setPeople, setPredecessors, setSettings, setWorkMinutes,
+  planStats, addTaskInside, addTimeEntry, removeTimeEntry, timeReport,
 } from "./model.ts";
 import { mondayOf, samplePlan } from "./sample.ts";
 
@@ -150,5 +151,71 @@ describe("plan model", () => {
     expect(isPlan(copy)).toBe(true);
     expect(compute(copy as typeof plan).result.tasks).toEqual(result.tasks);
     expect(isPlan({ schema: 2 })).toBe(false);
+  });
+});
+
+describe("planStats", () => {
+  it("summarizes the sample plan: work, weighted progress, conflicts and unassigned tasks", () => {
+    const plan = samplePlan("2026-12-09");
+    const s = planStats(plan);
+    expect(s.projects).toBe(2);
+    expect(s.people).toBe(4);
+    expect(s.workMinutes).toBe(plan.input.tasks.filter((t) => t.kind === "task").reduce((n, t) => n + t.workMinutes, 0));
+    expect(s.progress).toBeGreaterThan(0);
+    expect(s.progress).toBeLessThan(100);
+    expect(s.conflicts).toBeGreaterThan(0);
+    expect(s.unassigned).toBe(0);
+    expect(s.start! < s.finish!).toBe(true);
+    const id = addTask(plan, plan.input.projects[0]!.id, null, "Nobody")!;
+    setWorkMinutes(plan, id, 480);
+    expect(planStats(plan).unassigned).toBe(1);
+  });
+});
+
+describe("addTaskInside", () => {
+  it("adds the task as the first subtask and turns a plain task into a section", () => {
+    const plan = emptyPlan("p", "2026-12-07");
+    const pid = plan.input.projects[0]!.id;
+    const a = addTask(plan, pid, null, "A")!;
+    const b = addTask(plan, pid, a, "B")!;
+    const c1 = addTaskInside(plan, a, "first")!;
+    const c2 = addTaskInside(plan, a, "newer")!;
+    expect(rowsOf(plan.input, pid).map((r) => `${r.depth}:${r.task.name}`)).toEqual(["0:A", "1:newer", "1:first", "0:B"]);
+    expect(plan.input.tasks.find((t) => t.id === a)!.kind).toBe("summary");
+    expect([b, c1, c2].every(Boolean)).toBe(true);
+  });
+});
+
+describe("time log", () => {
+  it("logs hours on tasks only, reports them against the plan and forgets them with the task or the person", () => {
+    const plan = samplePlan("2026-12-09");
+    const pid = plan.input.projects[0]!.id;
+    const rows = rowsOf(plan.input, pid);
+    const leaf = rows.find((r) => r.task.kind === "task")!.task;
+    const section = rows.find((r) => r.task.kind === "summary")!.task;
+    const who = plan.input.assignments.find((a) => a.taskId === leaf.id)!.resourceId;
+    expect(addTimeEntry(plan, { date: "2026-12-09", taskId: section.id, resourceId: who, minutes: 60 })).toBe("task");
+    expect(addTimeEntry(plan, { date: "2026-12-09", taskId: leaf.id, resourceId: "nobody", minutes: 60 })).toBe("person");
+    expect(addTimeEntry(plan, { date: "2026-12-09", taskId: leaf.id, resourceId: who, minutes: 0 })).toBe("hours");
+    expect(addTimeEntry(plan, { date: "09-12-2026", taskId: leaf.id, resourceId: who, minutes: 60 })).toBe("date");
+    expect(addTimeEntry(plan, { date: "2026-12-09", taskId: leaf.id, resourceId: who, minutes: 150, note: " review " })).toBeNull();
+    expect(addTimeEntry(plan, { date: "2026-12-10", taskId: leaf.id, resourceId: who, minutes: 90, overtime: true })).toBeNull();
+    const before = JSON.stringify(compute(plan).result.tasks);
+    const r = timeReport(plan, pid);
+    expect(r.loggedMinutes).toBe(240);
+    expect(r.overtimeMinutes).toBe(90);
+    expect(r.byTask).toEqual([{ taskId: leaf.id, projectId: pid, planned: leaf.workMinutes, logged: 240 }]);
+    expect(r.byPerson.find((p) => p.resourceId === who)!.logged).toBe(240);
+    expect(timeReport(plan, plan.input.projects[1]!.id).loggedMinutes).toBe(0);
+    expect(JSON.stringify(compute(plan).result.tasks)).toBe(before);
+    expect(isPlan(JSON.parse(JSON.stringify(plan)))).toBe(true);
+    removeTimeEntry(plan, plan.timeLog![0]!.id);
+    expect(plan.timeLog!.length).toBe(1);
+    removePerson(plan, who);
+    expect(plan.timeLog!.length).toBe(0);
+    const other = plan.input.resources[0]!.id;
+    addTimeEntry(plan, { date: "2026-12-09", taskId: leaf.id, resourceId: other, minutes: 60 });
+    removeTask(plan, leaf.id);
+    expect(plan.timeLog!.length).toBe(0);
   });
 });

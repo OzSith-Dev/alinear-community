@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Redo2, TriangleAlert, Undo2 } from "lucide-react";
-import { cloudEnabled, currentUser, loadPlan, savePlan, signOut, type CloudUser } from "./cloud.ts";
+import { Eye, FileSpreadsheet, Redo2, TriangleAlert, Undo2 } from "lucide-react";
+import { cloudEnabled, currentUser, loadPlan, loadShared, savePlan, setSharing, signOut, type CloudUser } from "./cloud.ts";
+import { downloadPlan } from "./export.ts";
 import { initialLang, saveLang, translator, type Key, type Lang, type T } from "./i18n.ts";
 import { isPlan, overloads as overloadsOf, type Plan } from "./model.ts";
 import { samplePlan } from "./sample.ts";
@@ -12,12 +13,16 @@ import { PlanView } from "./views/PlanView.tsx";
 import { PlansView } from "./views/PlansView.tsx";
 import { SettingsView } from "./views/SettingsView.tsx";
 import { TeamView } from "./views/TeamView.tsx";
+import { TrackingView } from "./views/TrackingView.tsx";
+import { CalendarView } from "./views/CalendarView.tsx";
+import { TimeView } from "./views/TimeView.tsx";
 
 const REPO = "https://github.com/OzSith-Dev/alinear-community";
 
 type Session = { s: "checking" } | { s: "anon" } | { s: "local" } | { s: "user"; user: CloudUser };
-interface OpenPlan { id: string; plan: Plan; version: number; nonce: number }
-type Tab = "plan" | "team" | "conflicts" | "settings";
+interface OpenPlan { id: string; plan: Plan; version: number; nonce: number; shareToken: string | null }
+const SHARE = new URLSearchParams(window.location.search).get("share");
+type Tab = "plan" | "tracking" | "calendar" | "team" | "time" | "conflicts" | "settings";
 type SaveStatus = "saved" | "saving" | "error" | "conflict";
 
 function Brand() {
@@ -60,9 +65,17 @@ export function App() {
   const [open, setOpen] = useState<OpenPlan | null>(null);
   const [opening, setOpening] = useState(false);
   const [error, setError] = useState<Key | null>(null);
+  const [shared, setShared] = useState<Plan | null | "loading" | "missing">(SHARE ? "loading" : null);
 
   useEffect(() => {
-    if (!cloudEnabled) return;
+    if (!SHARE) return;
+    let alive = true;
+    loadShared(SHARE).then((p) => { if (alive) setShared(p ?? "missing"); }).catch(() => { if (alive) setShared("missing"); });
+    return () => { alive = false; };
+  }, []);
+
+  useEffect(() => {
+    if (!cloudEnabled || SHARE) return;
     let alive = true;
     currentUser().then((user) => { if (alive) setSession(user ? { s: "user", user } : { s: "anon" }); })
       .catch(() => { if (alive) setSession({ s: "anon" }); });
@@ -73,7 +86,7 @@ export function App() {
     setOpening(true); setError(null);
     const r = await loadPlan(id).catch(() => null);
     setOpening(false);
-    if (r) setOpen({ id, plan: r.plan, version: r.version, nonce: Date.now() }); else setError("errNetwork");
+    if (r) setOpen({ id, plan: r.plan, version: r.version, nonce: Date.now(), shareToken: r.shareToken }); else setError("errNetwork");
   }, []);
 
   const leave = useCallback(async () => {
@@ -93,6 +106,17 @@ export function App() {
     <div className="banner" role="status">{t("newVersion")} <button type="button" className="link" onClick={() => window.location.reload()}>{t("refresh")}</button></div>
   );
 
+  if (shared === "loading") return <div className="center-screen">{t("loading")}</div>;
+  if (shared === "missing") return <div className="center-screen col"><p>{t("sharedMissing")}</p><a className="btn primary" href="/">{t("sharedOpen")}</a></div>;
+  if (shared) {
+    return (
+      <>
+        {banner}
+        <Workspace key="shared" initial={shared} cloud={null} user={null} readOnly t={t} lang={lang} onLang={changeLang}
+          onBack={() => undefined} onReload={() => undefined} onSignIn={() => { window.location.href = "/"; }} onSignOut={() => undefined} />
+      </>
+    );
+  }
   if (session.s === "checking") return <div className="center-screen">{t("checking")}</div>;
   if (session.s === "anon") return <>{banner}<AuthView t={t} onUser={(user) => setSession({ s: "user", user })} onLocal={() => setSession({ s: "local" })} /><Footer t={t} /></>;
 
@@ -120,7 +144,7 @@ export function App() {
       <Workspace
         key={open ? `${open.id}:${open.nonce}` : "local"}
         initial={open ? open.plan : localPlan}
-        cloud={open ? { id: open.id, version: open.version } : null}
+        cloud={open ? { id: open.id, version: open.version, shareToken: open.shareToken } : null}
         user={session.s === "user" ? session.user : null}
         t={t} lang={lang} onLang={changeLang}
         onBack={() => setOpen(null)}
@@ -141,12 +165,16 @@ function LangToggle({ lang, onLang }: { lang: Lang; onLang: (l: Lang) => void })
   );
 }
 
-function Workspace({ initial, cloud, user, t, lang, onLang, onBack, onReload, onSignIn, onSignOut }: {
-  initial: Plan; cloud: { id: string; version: number } | null; user: CloudUser | null; t: T; lang: Lang; onLang: (l: Lang) => void;
+function Workspace({ initial, cloud, user, readOnly = false, t, lang, onLang, onBack, onReload, onSignIn, onSignOut }: {
+  initial: Plan; cloud: { id: string; version: number; shareToken: string | null } | null; user: CloudUser | null; readOnly?: boolean; t: T; lang: Lang; onLang: (l: Lang) => void;
   onBack: () => void; onReload: () => void; onSignIn: () => void; onSignOut: () => void;
 }) {
-  const store = usePlanStore(initial);
+  const live = usePlanStore(initial);
+  // A shared plan is shown, never changed: every edit is dropped here, whatever the screen lets through.
+  const store = useMemo(() => (readOnly ? { ...live, apply: () => undefined, replace: () => undefined, undo: () => undefined, redo: () => undefined, canUndo: false, canRedo: false } : live), [live, readOnly]);
   const { plan, computed } = store;
+  const [shareToken, setShareToken] = useState(cloud?.shareToken ?? null);
+
   const [tab, setTab] = useState<Tab>("plan");
   const [projectId, setProjectId] = useState(plan.input.projects[0]?.id ?? "");
   const [focusTask, setFocusTask] = useState<string | null>(null);
@@ -162,6 +190,10 @@ function Workspace({ initial, cloud, user, t, lang, onLang, onBack, onReload, on
   const inFlight = useRef(false);
   const lastSaved = useRef(initial);
   const cloudId = cloud?.id ?? null;
+  const share = useMemo(() => ({
+    available: cloudId !== null, token: shareToken,
+    set: async (on: boolean) => { if (!cloudId) return; const r = await setSharing(cloudId, on).catch(() => ({ error: true as const })); if (!("error" in r)) setShareToken(r.token); },
+  }), [cloudId, shareToken]);
 
   const flush = useCallback(async () => {
     if (!cloudId || inFlight.current || !pending.current) return;
@@ -182,7 +214,7 @@ function Workspace({ initial, cloud, user, t, lang, onLang, onBack, onReload, on
   }, [cloudId]);
 
   useEffect(() => {
-    if (plan === lastSaved.current) return;
+    if (readOnly || plan === lastSaved.current) return;
     if (!cloudId) {
       const h = window.setTimeout(() => { setStatus(saveLocalPlan(plan) ? "saved" : "error"); lastSaved.current = plan; }, 300);
       return () => window.clearTimeout(h);
@@ -194,7 +226,7 @@ function Workspace({ initial, cloud, user, t, lang, onLang, onBack, onReload, on
   }, [plan, cloudId, flush]);
 
   // A plan opened for the first time without an account is written at once, so a reload shows the same plan.
-  useEffect(() => { if (!cloudId) saveLocalPlan(initial); }, [cloudId, initial]);
+  useEffect(() => { if (!cloudId && !readOnly) saveLocalPlan(initial); }, [cloudId, initial, readOnly]);
 
   useEffect(() => {
     const warn = (e: BeforeUnloadEvent) => { if (cloudId && (pending.current || inFlight.current)) e.preventDefault(); };
@@ -219,16 +251,16 @@ function Workspace({ initial, cloud, user, t, lang, onLang, onBack, onReload, on
   const leaves = plan.input.tasks.filter((x) => x.kind !== "summary").length;
   const statusText = status === "saving" ? t("saving") : status === "error" ? t("saveError") : cloudId ? t("saved") : t("savedLocally");
   const tabs: Array<{ id: Tab; label: string; count?: number }> = [
-    { id: "plan", label: t("tabPlan") }, { id: "team", label: t("tabTeam") }, { id: "conflicts", label: t("tabConflicts"), count: overloads.length }, { id: "settings", label: t("tabSettings") },
+    { id: "plan", label: t("tabPlan") }, { id: "tracking", label: t("tabTracking") }, { id: "calendar", label: t("tabCalendar") }, { id: "team", label: t("tabTeam") }, { id: "time", label: t("tabTime") }, { id: "conflicts", label: t("tabConflicts"), count: overloads.length }, { id: "settings", label: t("tabSettings") },
   ];
 
   return (
-    <div className="app">
+    <div className={`app ${readOnly ? "readonly" : ""}`}>
       <header className="top">
         <Brand />
         <span className="plan-name" title={plan.name}>{plan.name}</span>
         <nav className="tabs" aria-label="Sections">
-          {tabs.map((x) => (
+          {tabs.filter((x) => !readOnly || x.id !== "settings").map((x) => (
             <button key={x.id} type="button" className={tab === x.id ? "on" : ""} aria-current={tab === x.id ? "page" : undefined} onClick={() => setTab(x.id)}>
               {x.label}{x.count ? <span className="count">{x.count}</span> : null}
             </button>
@@ -238,12 +270,13 @@ function Workspace({ initial, cloud, user, t, lang, onLang, onBack, onReload, on
         <span className="stats">
           {leaves} {t("tasks")} · {plan.input.resources.length} {t("people")} · {t("recalculated")} {computed.elapsedMs < 10 ? computed.elapsedMs.toFixed(1) : Math.round(computed.elapsedMs)} ms
         </span>
+        <button type="button" className="icon-btn" title={t("exportExcel")} aria-label={t("exportExcel")} onClick={() => downloadPlan(plan, computed.result, t)}><FileSpreadsheet size={16} /></button>
         <button type="button" className="icon-btn" disabled={!store.canUndo} title={t("undo")} aria-label={t("undo")} onClick={store.undo}><Undo2 size={16} /></button>
         <button type="button" className="icon-btn" disabled={!store.canRedo} title={t("redo")} aria-label={t("redo")} onClick={store.redo}><Redo2 size={16} /></button>
-        <span className={`save ${status}`} role="status">
+        {readOnly ? <span className="badge"><Eye size={12} /> {t("sharedBanner")}</span> : <span className={`save ${status}`} role="status">
           {statusText}
           {status === "error" && cloudId && <button type="button" className="link" onClick={() => void flush()}>{t("retry")}</button>}
-        </span>
+        </span>}
         <LangToggle lang={lang} onLang={onLang} />
         {user ? (
           <>
@@ -261,8 +294,11 @@ function Workspace({ initial, cloud, user, t, lang, onLang, onBack, onReload, on
       <main className="main">
         {tab === "plan" && activeProject && <PlanView store={store} projectId={activeProject} onProject={(id) => { setProjectId(id); setFocusTask(null); }} overloads={overloads} focusTask={focusTask} t={t} lang={lang} />}
         {tab === "team" && <TeamView store={store} t={t} lang={lang} />}
-        {tab === "conflicts" && <ConflictsView plan={plan} overloads={overloads} t={t} lang={lang} onGoTo={(pid, tid) => { setProjectId(pid); setFocusTask(tid); setTab("plan"); }} />}
-        {tab === "settings" && <SettingsView store={store} t={t} lang={lang} onLang={onLang} />}
+        {tab === "time" && <TimeView store={store} t={t} lang={lang} />}
+        {tab === "conflicts" && <ConflictsView store={store} overloads={overloads} t={t} lang={lang} onGoTo={(pid, tid) => { setProjectId(pid); setFocusTask(tid); setTab("plan"); }} />}
+        {tab === "tracking" && <TrackingView store={store} t={t} lang={lang} onGoTo={(pid, tid) => { setProjectId(pid); setFocusTask(tid); setTab("plan"); }} />}
+        {tab === "calendar" && <CalendarView store={store} t={t} lang={lang} onGoTo={(pid, tid) => { setProjectId(pid); setFocusTask(tid); setTab("plan"); }} />}
+        {tab === "settings" && <SettingsView store={store} t={t} lang={lang} onLang={onLang} share={share} />}
       </main>
       <Footer t={t} />
     </div>

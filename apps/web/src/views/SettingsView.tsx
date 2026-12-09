@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { Link2 } from "lucide-react";
 import type { Lang, T } from "../i18n.ts";
 import { emptyPlan, setSettings, type WorkSettings } from "../model.ts";
 import { samplePlan } from "../sample.ts";
@@ -13,7 +15,13 @@ function valid(s: WorkSettings): boolean {
   return s.dayStart < s.dayEnd && s.breakStart <= s.breakEnd && s.breakStart >= s.dayStart && s.breakEnd <= s.dayEnd && s.fridayEnd > s.dayStart && s.fridayEnd <= s.dayEnd;
 }
 
-export function SettingsView({ store, t, lang, onLang }: { store: PlanStore; t: T; lang: Lang; onLang: (l: Lang) => void }) {
+export interface Sharing { available: boolean; token: string | null; set: (on: boolean) => Promise<void> }
+
+export function SettingsView({ store, t, lang, onLang, share }: { store: PlanStore; t: T; lang: Lang; onLang: (l: Lang) => void; share: Sharing }) {
+  const [copied, setCopied] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const link = share.token ? `${window.location.origin}/?share=${share.token}` : "";
+  const toggle = async (on: boolean) => { setBusy(true); await share.set(on); setBusy(false); setCopied(false); };
   const { plan, apply, replace } = store;
   const s = plan.settings;
   const time = (key: "dayStart" | "dayEnd" | "breakStart" | "breakEnd" | "fridayEnd") => (
@@ -51,6 +59,20 @@ export function SettingsView({ store, t, lang, onLang }: { store: PlanStore; t: 
           </select>
         </label>
       </div>
+
+      <h2>{t("shareTitle")}</h2>
+      {!share.available ? <p className="lead">{t("shareLocal")}</p> : (
+        <>
+          <p className="lead">{t("shareLead")}</p>
+          {share.token ? (
+            <div className="form-row">
+              <input className="cell boxed grow" readOnly aria-label={t("shareTitle")} value={link} onFocus={(e) => e.target.select()} />
+              <button type="button" className="btn primary" onClick={() => { void navigator.clipboard?.writeText(link).then(() => setCopied(true)); }}><Link2 size={15} /> {t(copied ? "shareCopied" : "shareCopy")}</button>
+              <button type="button" className="btn" disabled={busy} onClick={() => void toggle(false)}>{t("shareOff")}</button>
+            </div>
+          ) : <div className="form-row"><button type="button" className="btn primary" disabled={busy} onClick={() => void toggle(true)}><Link2 size={15} /> {t("shareOn")}</button></div>}
+        </>
+      )}
 
       <div className="form-row actions">
         <button type="button" className="btn" onClick={() => { if (window.confirm(t("confirmSample"))) replace(samplePlan(todayLocal(), lang)); }}>{t("loadSample")}</button>

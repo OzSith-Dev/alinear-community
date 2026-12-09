@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, Diamond, IndentDecrease, IndentIncrease, Plus, Trash2, ZoomIn, ZoomOut, CalendarDays, AlertTriangle } from "lucide-react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { ArrowLeft, ArrowRight, X, ArrowDown, ArrowUp, Diamond, IndentDecrease, IndentIncrease, Plus, Trash2, ZoomIn, ZoomOut, CalendarDays, AlertTriangle } from "lucide-react";
 import { calendarIntervalsOn, isoWeekday } from "@alinear/scheduling";
 import { monthLabel, shortDate, type Key, type Lang, type T } from "../i18n.ts";
 import {
-  MAX_PROJECTS, MAX_TASKS, addProject, addTask, hoursText, indent, moveTask, outdent, parseHours, peopleText, predecessorsText, removeProject, removeTask, renameTask,
+  MAX_PROJECTS, MAX_TASKS, addProject, addTask, addTaskInside, hoursText, indent, moveTask, outdent, parseHours, peopleText, predecessorsText, removeProject, removeTask, renameTask,
   rowsOf, setMilestone, setPeople, setPredecessors, setProgress, setWorkMinutes, updateProject, type Overload, type PredecessorError, type Row,
 } from "../model.ts";
 import type { PlanStore } from "../store.ts";
@@ -44,6 +44,7 @@ export function PlanView({ store, projectId, onProject, overloads, focusTask, t,
   const [selected, setSelected] = useState<string | null>(focusTask);
   const [notice, setNotice] = useState<string | null>(null);
   const [zoom, setZoom] = useState(2);
+  const [insertHint, setInsertHint] = useState<string | null>(null);
   const nameRefs = useRef(new Map<string, HTMLInputElement>());
   const pendingFocus = useRef<string | null>(focusTask);
   const ganttRef = useRef<HTMLDivElement | null>(null);
@@ -78,6 +79,14 @@ export function PlanView({ store, projectId, onProject, overloads, focusTask, t,
     if (plan.input.tasks.length >= MAX_TASKS) { setNotice(t("taskLimit", { n: MAX_TASKS })); return; }
     let created: string | null = null;
     apply((d) => { created = addTask(d, project.id, afterId ?? null); if (!created) return false; });
+    if (created) { pendingFocus.current = created; setSelected(created); }
+  };
+  /** The + of a row: inside a section as its first task, otherwise right below the row. */
+  const addFrom = (r: Row) => {
+    if (!r.hasChildren) { add(r.task.id); return; }
+    if (plan.input.tasks.length >= MAX_TASKS) { setNotice(t("taskLimit", { n: MAX_TASKS })); return; }
+    let created: string | null = null;
+    apply((d) => { created = addTaskInside(d, r.task.id); if (!created) return false; });
     if (created) { pendingFocus.current = created; setSelected(created); }
   };
   const act = (fn: (id: string) => void) => { if (selected) fn(selected); };
@@ -137,8 +146,8 @@ export function PlanView({ store, projectId, onProject, overloads, focusTask, t,
         <button type="button" className="icon-btn danger" disabled={!selRow} title={t("remove")} aria-label={t("remove")} onClick={() => act((id) => { apply((d) => removeTask(d, id)); setSelected(null); })}><Trash2 size={15} /></button>
         <span className="hint">{t("hintGrid")}</span>
         <span className="spacer" />
-        <button type="button" className="icon-btn" title={t("zoomOut")} aria-label={t("zoomOut")} disabled={zoom === 0} onClick={() => setZoom((z) => Math.max(0, z - 1))}><ZoomOut size={16} /></button>
-        <button type="button" className="icon-btn" title={t("zoomIn")} aria-label={t("zoomIn")} disabled={zoom === ZOOMS.length - 1} onClick={() => setZoom((z) => Math.min(ZOOMS.length - 1, z + 1))}><ZoomIn size={16} /></button>
+        <button type="button" className="icon-btn" data-keep title={t("zoomOut")} aria-label={t("zoomOut")} disabled={zoom === 0} onClick={() => setZoom((z) => Math.max(0, z - 1))}><ZoomOut size={16} /></button>
+        <button type="button" className="icon-btn" data-keep title={t("zoomIn")} aria-label={t("zoomIn")} disabled={zoom === ZOOMS.length - 1} onClick={() => setZoom((z) => Math.min(ZOOMS.length - 1, z + 1))}><ZoomIn size={16} /></button>
         <button type="button" className="btn" onClick={scrollToToday}><CalendarDays size={15} /> {t("today")}</button>
       </div>
       {notice && <div className="notice" role="status">{notice}</div>}
@@ -146,7 +155,7 @@ export function PlanView({ store, projectId, onProject, overloads, focusTask, t,
       <div className="sheet">
         <div className="grid" role="table" aria-label={t("tabPlan")}>
           <div className="grid-head" role="row" style={{ height: HEAD_H }}>
-            <span className="c-num">#</span><span className="c-name">{t("colTask")}</span><span className="c-hours">{t("colHours")}</span><span className="c-people">{t("colPeople")}</span>
+            <span className="c-acts">{t("rowActions")}</span><span className="c-num">#</span><span className="c-name">{t("colTask")}</span><span className="c-hours">{t("colHours")}</span><span className="c-people">{t("colPeople")}</span>
             <span className="c-after">{t("colAfter")}</span><span className="c-date">{t("colStart")}</span><span className="c-date">{t("colFinish")}</span><span className="c-done">{t("colDone")}</span>
           </div>
           {rows.map((r) => {
@@ -156,6 +165,19 @@ export function PlanView({ store, projectId, onProject, overloads, focusTask, t,
             const missing = leaf && r.task.workMinutes > 0 && s && !s.scheduled;
             return (
               <div key={r.task.id} role="row" className={`grid-row ${r.task.kind} ${selected === r.task.id ? "sel" : ""}`} style={{ height: ROW_H }} onFocusCapture={() => setSelected(r.task.id)}>
+                <span className="c-acts">
+                  <button type="button" className="mini go" tabIndex={-1} title={t("outdent")} aria-label={t("outdent")} disabled={r.depth === 0} onClick={() => apply((d) => { if (!outdent(d, r.task.id)) return false; })}><ArrowLeft size={12} /></button>
+                  <button type="button" className="mini go" tabIndex={-1} title={t("indent")} aria-label={t("indent")} onClick={() => apply((d) => { if (!indent(d, r.task.id)) return false; })}><ArrowRight size={12} /></button>
+                  <button type="button" className="mini add" tabIndex={-1} title={t(r.hasChildren ? "addInside" : "addBelow")} aria-label={t(r.hasChildren ? "addInside" : "addBelow")}
+                    onMouseEnter={() => setInsertHint(r.task.id)} onMouseLeave={() => setInsertHint(null)} onClick={() => { setInsertHint(null); addFrom(r); }}><Plus size={13} /></button>
+                  <button type="button" className={`mini ms-btn ${r.task.kind === "milestone" ? "on" : ""}`} tabIndex={-1} title={t("milestone")} aria-label={t("milestone")} disabled={r.hasChildren} onClick={() => apply((d) => setMilestone(d, r.task.id, r.task.kind !== "milestone"))}><Diamond size={11} /></button>
+                  <button type="button" className="mini del" tabIndex={-1} title={t("remove")} aria-label={t("remove")} onClick={() => { apply((d) => removeTask(d, r.task.id)); setSelected(null); }}><X size={12} /></button>
+                </span>
+                {insertHint === r.task.id && (
+                  <span className="insert-line" style={{ left: 118 + 38 + (r.depth + (r.hasChildren ? 1 : 0)) * 18 }}>
+                    <span className="insert-label">{t(r.hasChildren ? "newInside" : "newBelow", { name: r.task.name || t("taskNamePlaceholder") })}</span>
+                  </span>
+                )}
                 <span className="c-num" title={over ? t("overloaded") : missing ? t("unscheduled") : undefined}>
                   {over || missing ? <AlertTriangle size={13} className={over ? "bad" : "warn"} /> : r.number}
                 </span>
@@ -235,14 +257,18 @@ export function PlanView({ store, projectId, onProject, overloads, focusTask, t,
                 if (r.task.kind === "summary") return <span key={r.task.id} className="gbar-sum" style={{ left: b.x1, top: top + ROW_H / 2 - 4, width: w }} title={r.task.name} />;
                 const pct = r.task.percentComplete ?? 0;
                 const who = peopleText(plan, r.task.id);
-                return (
+                const base = plan.baseline?.tasks[r.task.id];
+                const bx1 = base ? xOf(range, dayWidth, base.start) : 0;
+                const bx2 = base ? xOf(range, dayWidth, base.finish) : 0;
+                return (<Fragment key={r.task.id}>
+                  {base && Math.abs(bx2 - b.x2) > 1 && <span className="gbar-base" style={{ left: bx1, top: top + ROW_H - 9, width: Math.max(3, bx2 - bx1) }} title={`${t("trBaseline")}: ${shortDate(lang, base.finish)}`} />}
                   <span key={r.task.id} className={`gbar ${pct >= 100 ? "done" : ""} ${over ? "over" : ""} ${selected === r.task.id ? "sel" : ""}`} style={{ left: b.x1, top: top + 6, width: w, height: ROW_H - 12 }}
                     title={`${r.task.name} · ${hoursText(r.task.workMinutes)} h${who ? ` · ${who}` : ""}${over ? ` · ${t("overloaded")}` : ""}`} onClick={() => { setSelected(r.task.id); pendingFocus.current = r.task.id; }}>
                     {pct > 0 && pct < 100 && <span className="progress" style={{ width: `${pct}%` }} />}
                     <span className="who">{w > 60 ? who : ""}</span>
                     <span className="after-label">{hoursText(r.task.workMinutes)} h</span>
                   </span>
-                );
+                </Fragment>);
               })}
             </div>
           </div>

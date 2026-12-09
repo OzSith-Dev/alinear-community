@@ -1,62 +1,127 @@
-import { useCallback, useEffect, useState } from "react";
-import { FilePlus2, Trash2 } from "lucide-react";
-import { MAX_PLANS, createPlan, deletePlan, listPlans, type PlanInfo } from "../cloud.ts";
-import type { Key, Lang, T } from "../i18n.ts";
-import { emptyPlan, isPlan, type Plan } from "../model.ts";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Clock, FilePlus2, FolderKanban, FolderOpen, Gauge, LayoutDashboard, Plus, Trash2, TriangleAlert, Upload, UserX } from "lucide-react";
+import { MAX_PLANS, createPlan, deletePlan, listPlansWithDocs, type PlanInfo } from "../cloud.ts";
+import { shortDate, type Key, type Lang, type T } from "../i18n.ts";
+import { emptyPlan, hoursText, isPlan, planStats, type Plan, type PlanStats } from "../model.ts";
 import { samplePlan } from "../sample.ts";
 import { loadLocalPlan } from "../store.ts";
 import { todayLocal } from "../timeline.ts";
 
-/** The plans of the signed-in account: open, create (empty, from the sample or from this browser) and delete. */
+type Entry = PlanInfo & { stats: PlanStats | null };
+const TONES = ["teal", "violet", "amber"] as const;
+
+/** The plans of the signed-in account with their figures: open, create (empty, sample or from this browser), delete. */
 export function PlansView({ t, lang, onOpen }: { t: T; lang: Lang; onOpen: (id: string) => void }) {
-  const [plans, setPlans] = useState<PlanInfo[] | null>(null);
+  const [plans, setPlans] = useState<Entry[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<Key | null>(null);
-  const local = loadLocalPlan();
+  const local = useMemo(() => loadLocalPlan(), []);
 
   const refresh = useCallback(async () => {
-    const list = await listPlans();
-    if (list) setPlans(list); else setError("errNetwork");
+    const list = await listPlansWithDocs().catch(() => null);
+    if (!list) { setError("errNetwork"); return; }
+    setPlans(list.map(({ plan, ...info }) => ({ ...info, stats: plan ? planStats(plan) : null })));
   }, []);
   useEffect(() => { void refresh(); }, [refresh]);
 
   const create = async (plan: Plan) => {
     setBusy(true); setError(null);
-    const r = await createPlan(plan);
+    const r = await createPlan(plan).catch(() => ({ error: "failed" as const }));
     setBusy(false);
     if ("id" in r) onOpen(r.id);
     else setError(r.error === "limit" ? "planLimit" : "errGeneric");
   };
-  const full = (plans?.length ?? 0) >= MAX_PLANS;
+
+  const total = useMemo(() => {
+    const list = (plans ?? []).flatMap((p) => (p.stats ? [p.stats] : []));
+    const work = list.reduce((n, s) => n + s.workMinutes, 0);
+    return {
+      work, tasks: list.reduce((n, s) => n + s.tasks, 0),
+      progress: work > 0 ? Math.round(list.reduce((n, s) => n + s.progress * s.workMinutes, 0) / work) : 0,
+      conflicts: list.reduce((n, s) => n + s.conflicts, 0), unassigned: list.reduce((n, s) => n + s.unassigned, 0),
+    };
+  }, [plans]);
+
+  const count = plans?.length ?? 0;
+  const full = count >= MAX_PLANS;
+  const off = busy || plans === null;
   const when = (iso: string) => new Intl.DateTimeFormat(lang === "es" ? "es-CL" : "en-GB", { dateStyle: "medium", timeStyle: "short" }).format(new Date(iso));
+  const num = (n: number) => new Intl.NumberFormat(lang === "es" ? "es-CL" : "en-GB", { maximumFractionDigits: 1 }).format(n);
+
+  const health = (s: PlanStats): { cls: string; text: string } => {
+    if (s.tasks === 0) return { cls: "muted", text: t("healthEmpty") };
+    if (s.conflicts > 0) return { cls: "bad", text: t("healthConflicts", { n: s.conflicts }) };
+    if (s.unassigned > 0) return { cls: "warn", text: t("healthUnassigned", { n: s.unassigned }) };
+    if (s.progress >= 100) return { cls: "done", text: t("healthDone") };
+    return { cls: "ok", text: t("healthOk") };
+  };
 
   return (
-    <div className="page narrow">
-      <h2>{t("myPlans")}</h2>
+    <div className="page dash">
+      <div className="dash-head">
+        <span className="dash-icon"><LayoutDashboard size={20} /></span>
+        <div className="dash-title"><h2>{t("myPlans")}</h2><p className="small">{t("plansLead")}</p></div>
+        <span className="spacer" />
+        {!full && (
+          <div className="dash-actions">
+            <button type="button" className="btn primary" disabled={off} onClick={() => void create(emptyPlan(t("createPlan"), todayLocal()))}><Plus size={15} /> {t("createPlan")}</button>
+            <button type="button" className="btn" disabled={off} onClick={() => void create(samplePlan(todayLocal(), lang))}><FilePlus2 size={15} /> {t("createSample")}</button>
+            {isPlan(local) && <button type="button" className="btn" disabled={off} onClick={() => void create(local)}><Upload size={15} /> {t("importLocal")}</button>}
+          </div>
+        )}
+      </div>
       {error && <div className="notice bad" role="alert">{t(error, { n: MAX_PLANS })}</div>}
-      {plans === null ? <p className="empty">{t("loading")}</p> : plans.length === 0 ? <p className="empty">{t("noPlans")}</p> : (
-        <ul className="plan-list">
-          {plans.map((p) => (
-            <li key={p.id}>
-              <button type="button" className="plan-open" onClick={() => onOpen(p.id)}>
-                <strong>{p.name}</strong>
-                <span className="small">{t("updated")} {when(p.updatedAt)}</span>
-              </button>
-              <button type="button" className="icon-btn danger" title={t("deletePlan")} aria-label={t("deletePlan")} onClick={async () => {
-                if (!window.confirm(t("confirmDeletePlan"))) return;
-                if (await deletePlan(p.id)) void refresh(); else setError("errGeneric");
-              }}><Trash2 size={15} /></button>
-            </li>
-          ))}
-        </ul>
-      )}
-      {full ? <p className="small">{t("planLimit", { n: MAX_PLANS })}</p> : (
-        <div className="form-row actions">
-          <button type="button" className="btn primary" disabled={busy || plans === null} onClick={() => void create(samplePlan(todayLocal(), lang))}><FilePlus2 size={15} /> {t("createSample")}</button>
-          <button type="button" className="btn" disabled={busy || plans === null} onClick={() => void create(emptyPlan(t("createPlan"), todayLocal()))}>{t("createPlan")}</button>
-          {isPlan(local) && <button type="button" className="btn" disabled={busy || plans === null} onClick={() => void create(local)}>{t("importLocal")}</button>}
-        </div>
-      )}
+
+      <div className="kpis">
+        <div className="kpi teal"><span className="kpi-icon"><FolderKanban size={18} /></span><div><span className="kpi-label">{t("kpiPlans")}</span><strong>{count}</strong><span className="kpi-sub">{t("kpiOf", { n: MAX_PLANS })}</span></div></div>
+        <div className="kpi violet"><span className="kpi-icon"><Clock size={18} /></span><div><span className="kpi-label">{t("kpiHours")}</span><strong>{num(total.work / 60)} h</strong><span className="kpi-sub">{t("kpiTasks", { n: total.tasks })}</span></div></div>
+        <div className="kpi green"><span className="kpi-icon"><Gauge size={18} /></span><div><span className="kpi-label">{t("kpiProgress")}</span><strong>{total.progress} %</strong><span className="kpi-sub">{t("kpiProgressSub")}</span></div></div>
+        <div className={`kpi ${total.conflicts ? "red" : "slate"}`}><span className="kpi-icon"><TriangleAlert size={18} /></span><div><span className="kpi-label">{t("kpiConflicts")}</span><strong>{total.conflicts}</strong><span className="kpi-sub">{t("kpiConflictsSub")}</span></div></div>
+        <div className={`kpi ${total.unassigned ? "amber" : "slate"}`}><span className="kpi-icon"><UserX size={18} /></span><div><span className="kpi-label">{t("kpiUnassigned")}</span><strong>{total.unassigned}</strong><span className="kpi-sub">{t("kpiUnassignedSub")}</span></div></div>
+      </div>
+
+      <section className="panel">
+        <div className="panel-head"><h3>{t("planList")}</h3><span className="small">{count} / {MAX_PLANS}</span></div>
+        {plans === null ? <p className="empty">{t("loading")}</p> : plans.length === 0 ? <p className="empty">{t("noPlans")}</p> : (
+          <div className="table-wrap">
+            <table className="plans">
+              <thead>
+                <tr><th>{t("colPlan")}</th><th /><th>{t("colProgress")}</th><th className="r">{t("colHours")}</th><th>{t("colStart")}</th><th>{t("colFinish")}</th><th>{t("colUpdated")}</th><th /></tr>
+              </thead>
+              <tbody>
+                {plans.map((p, i) => {
+                  const s = p.stats;
+                  const h = s ? health(s) : null;
+                  return (
+                    <tr key={p.id}>
+                      <td>
+                        <button type="button" className="plan-cell" onClick={() => onOpen(p.id)}>
+                          <span className={`plan-dot ${TONES[i % TONES.length]}`}><FolderKanban size={15} /></span>
+                          <span><strong>{p.name}</strong>{s && <span className="small">{t("planSub", { projects: s.projects, tasks: s.tasks, people: s.people })}</span>}</span>
+                        </button>
+                      </td>
+                      <td>{h && <span className={`pill ${h.cls}`}>{h.text}</span>}</td>
+                      <td>{s && <span className="prog"><span className={`prog-bar ${TONES[i % TONES.length]}`}><i style={{ width: `${s.progress}%` }} /></span><b>{s.progress} %</b></span>}</td>
+                      <td className="r">{s ? num(s.workMinutes / 60) : "—"}</td>
+                      <td className="nw">{shortDate(lang, s?.start ?? null)}</td>
+                      <td className="nw">{shortDate(lang, s?.finish ?? null)}</td>
+                      <td className="nw small">{when(p.updatedAt)}</td>
+                      <td className="acts">
+                        <button type="button" className="btn primary" onClick={() => onOpen(p.id)}><FolderOpen size={15} /> {t("openPlan")}</button>
+                        <button type="button" className="icon-btn danger" title={t("deletePlan")} aria-label={t("deletePlan")} onClick={async () => {
+                          if (!window.confirm(t("confirmDeletePlan"))) return;
+                          if (await deletePlan(p.id)) void refresh(); else setError("errGeneric");
+                        }}><Trash2 size={15} /></button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {full && <p className="small limit-note">{t("planLimit", { n: MAX_PLANS })}</p>}
+      </section>
     </div>
   );
 }

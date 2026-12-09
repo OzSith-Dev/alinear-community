@@ -7,6 +7,8 @@ treats a person's working hours as the scarce thing they are: every task is an a
 a calendar, and the schedule is whatever fits. When it does not fit, the app tells you who, when and by how much, across
 all the projects of the plan. It never moves your plan on its own. You decide.
 
+**Live app: https://alinear-community.amplify.app** (try it without an account, or create one)
+
 ![Plan view: task grid and Gantt chart](docs/img/plan.png)
 
 ## What it does
@@ -19,6 +21,15 @@ all the projects of the plan. It never moves your plan on its own. You decide.
   project in the plan.
 - **Conflicts, reported and never auto-fixed.** Over-allocations are grouped into periods ("Ana is asked for 16 h on an
   8 h day, 5 working days, 28 h over capacity") with links to the tasks involved.
+- **Suggested ways out.** For each conflict the app tries, on a copy of the plan, making a task wait, lowering a
+  share of the day or handing the task over, and shows what each would do to the conflicts and to the end date.
+  Nothing changes until you apply one.
+- **Tracking and baseline.** Expected against real progress in hours, a schedule index, hours efficiency from the
+  time log, tasks behind, and the slip against the dates you committed to.
+- **Worked hours.** Log hours per task and person, compare them with the plan, export to CSV.
+- **Calendar and Excel.** A month view of who works on what, and the whole plan as an .xlsx workbook written by a
+  small built-in writer with no dependencies.
+- **Read-only sharing by link**, revocable, for people without an account.
 - **Working week and holidays.** Daily hours, lunch break, a shorter Friday, and Chilean public holidays (optional).
 - **English and Spanish**, light and dark themes.
 - **Accounts are optional.** Without one, the plan stays in your browser. With one, plans are saved in the cloud and
@@ -31,7 +42,7 @@ all the projects of the plan. It never moves your plan on its own. You decide.
 ### Limits of this edition
 
 One person per account, 3 plans per account, 3 projects per plan, 200 tasks per plan, 20 people per plan, one shared
-working calendar per plan. Dependencies are finish-to-start.
+working calendar per plan, 1,000 time entries per plan. Dependencies are finish-to-start.
 
 ## How it is built
 
@@ -52,6 +63,8 @@ milliseconds), and the browser talks to the AWS Amplify backend directly:
 - **Concurrent edits** (two tabs, two devices) are caught with a version number: a save only succeeds if the row still
   has the version this tab loaded.
 - **The 3-plans limit** is a trigger in the same migration, so it holds even for a client that skips the app.
+- **Sharing by link** is the one place a visitor reads a row they do not own. The table stays owner-only; a single
+  database function returns the plan whose unguessable token the visitor presents, and nothing else.
 
 The engine works in whole minutes and local dates, never floating-point hours or time-zone-shifted days. A person's
 capacity on a day is their calendar, minus time off, times their share of the day on that assignment. A section adds up
