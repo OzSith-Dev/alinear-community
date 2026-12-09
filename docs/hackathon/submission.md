@@ -54,8 +54,10 @@ public holidays, each person's time off, the share of their day you gave the tas
 
 Around that engine the app answers the questions a team lead asks during a real week:
 
+- **How fast can I get a plan in?** Paste rows from a spreadsheet, drag them into place, and draw a dependency by
+  dragging from one bar to another.
 - **Is anyone asked for more hours than they have?** The team load view shows every person, day by day, across all the
-  projects of the plan. The conflicts view turns the red cells into sentences: "Ana is asked for 16 hours on an 8 hour
+  projects of the plan, including people who work part of the week. The conflicts view turns the red cells into sentences: "Ana is asked for 16 hours on an 8 hour
   day, for 5 working days, across projects".
 - **What can I do about it?** For each conflict the app tries the usual ways out on a copy of the plan (make one task
   wait for another, lower someone's share of the day, hand the task to someone else) and tells you what each would
@@ -65,6 +67,8 @@ Around that engine the app answers the questions a team lead asks during a real 
   hours actually earned, gives a schedule index per project, and lists the tasks behind. A baseline remembers the
   dates you committed to and shows the slip, in days and as a second bar in the Gantt chart.
 - **Where did the hours go?** A time log per task and person, compared with the plan, with an efficiency figure.
+- **What does the team say?** Each person gets a personal link, with no account, to see their own tasks and report
+  hours, progress and problems. The lead answers in a conversation per task and decides which reports go into the plan.
 - **Can I show this to someone?** A read-only link that works without an account, a calendar view, and the whole plan
   as an Excel workbook.
 
@@ -124,7 +128,7 @@ the cloud as optional: without it you still get the full planner, saved in your 
 
 What I would do differently: I would write the conflicts view first. It is the reason the product exists, and I built
 it after the grid and the Gantt chart, which meant discovering late which numbers people need to see to make a
-decision. Next on the list are editing a shared plan together, more dependency types and per-person calendars.
+decision. Next on the list are editing a shared plan together and more dependency types.
 
 #### What it costs to run
 

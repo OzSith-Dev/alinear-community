@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Eye, FileSpreadsheet, Redo2, TriangleAlert, Undo2 } from "lucide-react";
-import { cloudEnabled, currentUser, loadPlan, loadShared, savePlan, setSharing, signOut, type CloudUser } from "./cloud.ts";
+import { cloudEnabled, createMemberLink, currentUser, listMemberLinks, loadPlan, loadShared, removeMemberLink, savePlan, setSharing, signOut, type CloudUser } from "./cloud.ts";
 import { downloadPlan } from "./export.ts";
 import { initialLang, saveLang, translator, type Key, type Lang, type T } from "./i18n.ts";
 import { isPlan, overloads as overloadsOf, type Plan } from "./model.ts";
 import { samplePlan } from "./sample.ts";
 import { loadLocalPlan, saveLocalPlan, usePlanStore } from "./store.ts";
 import { todayLocal } from "./timeline.ts";
-import { AuthView } from "./views/AuthView.tsx";
+import { LandingView } from "./views/LandingView.tsx";
 import { ConflictsView } from "./views/ConflictsView.tsx";
 import { PlanView } from "./views/PlanView.tsx";
 import { PlansView } from "./views/PlansView.tsx";
@@ -16,13 +16,20 @@ import { TeamView } from "./views/TeamView.tsx";
 import { TrackingView } from "./views/TrackingView.tsx";
 import { CalendarView } from "./views/CalendarView.tsx";
 import { TimeView } from "./views/TimeView.tsx";
+import { ProgressView } from "./views/ProgressView.tsx";
+import { MemberView } from "./views/MemberView.tsx";
 
 const REPO = "https://github.com/OzSith-Dev/alinear-community";
 
 type Session = { s: "checking" } | { s: "anon" } | { s: "local" } | { s: "user"; user: CloudUser };
 interface OpenPlan { id: string; plan: Plan; version: number; nonce: number; shareToken: string | null }
-const SHARE = new URLSearchParams(window.location.search).get("share");
-type Tab = "plan" | "tracking" | "calendar" | "team" | "time" | "conflicts" | "settings";
+const QUERY = new URLSearchParams(window.location.search);
+const SHARE = QUERY.get("share");
+/** Token of an emailed "choose a new password" link. */
+const RESET = SHARE ? null : QUERY.get("token");
+/** Personal link of a team member: their tasks and reports, without an account. */
+const MEMBER = QUERY.get("member");
+type Tab = "plan" | "tracking" | "calendar" | "team" | "time" | "progress" | "conflicts" | "settings";
 type SaveStatus = "saved" | "saving" | "error" | "conflict";
 
 function Brand() {
@@ -61,10 +68,11 @@ export function App() {
   useEffect(() => { document.documentElement.lang = lang; }, [lang]);
   const stale = useNewVersion();
 
-  const [session, setSession] = useState<Session>(cloudEnabled ? { s: "checking" } : { s: "local" });
+  const [session, setSession] = useState<Session>(() => (cloudEnabled ? { s: "checking" } : isPlan(loadLocalPlan()) ? { s: "local" } : { s: "anon" }));
   const [open, setOpen] = useState<OpenPlan | null>(null);
   const [opening, setOpening] = useState(false);
   const [error, setError] = useState<Key | null>(null);
+  const [resetToken, setResetToken] = useState<string | null>(cloudEnabled ? RESET : null);
   const [shared, setShared] = useState<Plan | null | "loading" | "missing">(SHARE ? "loading" : null);
 
   useEffect(() => {
@@ -75,7 +83,7 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    if (!cloudEnabled || SHARE) return;
+    if (!cloudEnabled || SHARE || MEMBER) return;
     let alive = true;
     currentUser().then((user) => { if (alive) setSession(user ? { s: "user", user } : { s: "anon" }); })
       .catch(() => { if (alive) setSession({ s: "anon" }); });
@@ -106,6 +114,7 @@ export function App() {
     <div className="banner" role="status">{t("newVersion")} <button type="button" className="link" onClick={() => window.location.reload()}>{t("refresh")}</button></div>
   );
 
+  if (MEMBER && cloudEnabled) return <>{banner}<MemberView link={MEMBER} t={t} lang={lang} onLang={changeLang} /><Footer t={t} /></>;
   if (shared === "loading") return <div className="center-screen">{t("loading")}</div>;
   if (shared === "missing") return <div className="center-screen col"><p>{t("sharedMissing")}</p><a className="btn primary" href="/">{t("sharedOpen")}</a></div>;
   if (shared) {
@@ -118,7 +127,17 @@ export function App() {
     );
   }
   if (session.s === "checking") return <div className="center-screen">{t("checking")}</div>;
-  if (session.s === "anon") return <>{banner}<AuthView t={t} onUser={(user) => setSession({ s: "user", user })} onLocal={() => setSession({ s: "local" })} /><Footer t={t} /></>;
+  if (session.s === "anon" || resetToken) {
+    return (
+      <>
+        {banner}
+        <LandingView t={t} lang={lang} onLang={changeLang} repo={REPO} resetToken={resetToken}
+          onResetDone={() => { window.history.replaceState(null, "", "/"); setResetToken(null); if (session.s === "user") void leave(); }}
+          onUser={(user) => setSession({ s: "user", user })} onLocal={() => setSession({ s: "local" })} />
+        <Footer t={t} />
+      </>
+    );
+  }
 
   if (session.s === "user" && !open) {
     return (
@@ -195,6 +214,19 @@ function Workspace({ initial, cloud, user, readOnly = false, t, lang, onLang, on
     set: async (on: boolean) => { if (!cloudId) return; const r = await setSharing(cloudId, on).catch(() => ({ error: true as const })); if (!("error" in r)) setShareToken(r.token); },
   }), [cloudId, shareToken]);
 
+  const [links, setLinks] = useState<Record<string, string>>({});
+  useEffect(() => {
+    if (!cloudId || readOnly) return;
+    let alive = true;
+    listMemberLinks(cloudId).then((l) => { if (alive && l) setLinks(l); }).catch(() => undefined);
+    return () => { alive = false; };
+  }, [cloudId, readOnly]);
+  const access = useMemo(() => ({
+    available: cloudId !== null && !readOnly, links,
+    create: async (resourceId: string) => { if (!cloudId) return; const token = await createMemberLink(cloudId, resourceId).catch(() => null); if (token) setLinks((l) => ({ ...l, [resourceId]: token })); },
+    revoke: async (resourceId: string) => { if (!cloudId) return; if (await removeMemberLink(cloudId, resourceId).catch(() => false)) setLinks((l) => { const { [resourceId]: _gone, ...rest } = l; return rest; }); },
+  }), [cloudId, readOnly, links]);
+
   const flush = useCallback(async () => {
     if (!cloudId || inFlight.current || !pending.current) return;
     const doc = pending.current;
@@ -251,7 +283,7 @@ function Workspace({ initial, cloud, user, readOnly = false, t, lang, onLang, on
   const leaves = plan.input.tasks.filter((x) => x.kind !== "summary").length;
   const statusText = status === "saving" ? t("saving") : status === "error" ? t("saveError") : cloudId ? t("saved") : t("savedLocally");
   const tabs: Array<{ id: Tab; label: string; count?: number }> = [
-    { id: "plan", label: t("tabPlan") }, { id: "tracking", label: t("tabTracking") }, { id: "calendar", label: t("tabCalendar") }, { id: "team", label: t("tabTeam") }, { id: "time", label: t("tabTime") }, { id: "conflicts", label: t("tabConflicts"), count: overloads.length }, { id: "settings", label: t("tabSettings") },
+    { id: "plan", label: t("tabPlan") }, { id: "tracking", label: t("tabTracking") }, { id: "calendar", label: t("tabCalendar") }, { id: "team", label: t("tabTeam") }, { id: "time", label: t("tabTime") }, { id: "progress", label: t("tabProgress") }, { id: "conflicts", label: t("tabConflicts"), count: overloads.length }, { id: "settings", label: t("tabSettings") },
   ];
 
   return (
@@ -260,7 +292,7 @@ function Workspace({ initial, cloud, user, readOnly = false, t, lang, onLang, on
         <Brand />
         <span className="plan-name" title={plan.name}>{plan.name}</span>
         <nav className="tabs" aria-label="Sections">
-          {tabs.filter((x) => !readOnly || x.id !== "settings").map((x) => (
+          {tabs.filter((x) => !readOnly || (x.id !== "settings" && x.id !== "progress")).map((x) => (
             <button key={x.id} type="button" className={tab === x.id ? "on" : ""} aria-current={tab === x.id ? "page" : undefined} onClick={() => setTab(x.id)}>
               {x.label}{x.count ? <span className="count">{x.count}</span> : null}
             </button>
@@ -293,7 +325,8 @@ function Workspace({ initial, cloud, user, readOnly = false, t, lang, onLang, on
 
       <main className="main">
         {tab === "plan" && activeProject && <PlanView store={store} projectId={activeProject} onProject={(id) => { setProjectId(id); setFocusTask(null); }} overloads={overloads} focusTask={focusTask} t={t} lang={lang} />}
-        {tab === "team" && <TeamView store={store} t={t} lang={lang} />}
+        {tab === "team" && <TeamView store={store} t={t} lang={lang} access={access} />}
+        {tab === "progress" && <ProgressView store={store} cloudId={readOnly ? null : cloudId} t={t} lang={lang} />}
         {tab === "time" && <TimeView store={store} t={t} lang={lang} />}
         {tab === "conflicts" && <ConflictsView store={store} overloads={overloads} t={t} lang={lang} onGoTo={(pid, tid) => { setProjectId(pid); setFocusTask(tid); setTab("plan"); }} />}
         {tab === "tracking" && <TrackingView store={store} t={t} lang={lang} onGoTo={(pid, tid) => { setProjectId(pid); setFocusTask(tid); setTab("plan"); }} />}

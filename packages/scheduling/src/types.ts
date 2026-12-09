@@ -33,6 +33,8 @@ export interface Absence {
   to: LocalDate;
   /** Omitido = día completo. Presente = intervalos no disponibles dentro del día. */
   intervals?: TimeInterval[];
+  /** Motivo (vacaciones, licencia...). Metadato; el motor no lo usa. */
+  reason?: string;
 }
 
 /** Modalidad de dedicación. Exactamente una; la otra cifra se calcula, nunca se multiplica (ADR-002). */

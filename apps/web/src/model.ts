@@ -34,6 +34,9 @@ export interface WorkSettings {
 /** Hours actually worked by one person on one task on one day. Separate from the plan: logging time never moves it. */
 export interface TimeEntry { id: string; date: string; taskId: string; resourceId: string; minutes: number; note: string; overtime: boolean }
 
+/** Own working days (ISO weekdays inside the plan's week) and hours per day of one person; absent = the full week. */
+export interface PersonCapacity { days: number[]; minutesPerDay: number | null }
+
 /** A snapshot of the dates of every scheduled task on the day it was taken. */
 export interface Baseline { takenOn: string; tasks: Record<string, { start: string; finish: string }> }
 
@@ -46,6 +49,10 @@ export interface Plan {
   baseline?: Baseline;
   /** Time log; absent in plans saved before it existed. */
   timeLog?: TimeEntry[];
+  /** Email of each person, by resource id, to write to them. Never sent to visitors of a shared or personal link. */
+  contacts?: Record<string, string>;
+  /** Part-time people, by resource id. */
+  capacity?: Record<string, PersonCapacity>;
   /** Counter for new ids. */
   seq: number;
 }
@@ -66,13 +73,74 @@ export function buildCalendar(s: WorkSettings, year: number): Calendar {
   };
 }
 
+const trim = (ivs: TimeInterval[], minutes: number): TimeInterval[] => {
+  const out: TimeInterval[] = [];
+  let left = minutes;
+  for (const iv of ivs) {
+    if (left <= 0) break;
+    const len = Math.min(iv.end - iv.start, left);
+    out.push({ start: iv.start, end: iv.start + len });
+    left -= len;
+  }
+  return out;
+};
+
+export const personCalendarId = (resourceId: string): string => `cal-${resourceId}`;
+const FULL_WEEK = [1, 2, 3, 4, 5];
+
+/**
+ * Rebuilds the calendars from the settings: the plan's week, plus one calendar for each part-time person. A person's
+ * calendar is always inside the plan's week (the engine intersects both), so it can only take time away.
+ */
+export function syncCalendars(plan: Plan): void {
+  const year = Number((plan.input.projects[0]?.startAt ?? "2026").slice(0, 4));
+  const base = buildCalendar(plan.settings, year);
+  const out: Calendar[] = [base];
+  for (const r of plan.input.resources) {
+    const c = plan.capacity?.[r.id];
+    if (!c) { r.calendarId = CALENDAR_ID; continue; }
+    const weekDays: Calendar["weekDays"] = {};
+    for (const d of c.days) {
+      const ivs = (base.weekDays as Record<number, TimeInterval[] | undefined>)[d];
+      if (ivs) (weekDays as Record<number, TimeInterval[]>)[d] = c.minutesPerDay ? trim(ivs, c.minutesPerDay) : ivs;
+    }
+    r.calendarId = personCalendarId(r.id);
+    out.push({ ...base, id: r.calendarId, name: r.name, weekDays });
+  }
+  plan.input.calendars = out;
+}
+
+export function capacityOf(plan: Plan, resourceId: string): PersonCapacity {
+  return plan.capacity?.[resourceId] ?? { days: FULL_WEEK, minutesPerDay: null };
+}
+
+/** The calendar a person works by: their own when part-time, otherwise the plan's. */
+export function calendarOf(plan: Plan, resourceId: string): Calendar {
+  const id = plan.input.resources.find((r) => r.id === resourceId)?.calendarId;
+  return plan.input.calendars.find((c) => c.id === id) ?? plan.input.calendars[0]!;
+}
+
+/** Sets the working days and the hours per day of a person. The full week with no cap removes the exception. */
+export function setCapacity(plan: Plan, resourceId: string, patch: Partial<PersonCapacity>): boolean {
+  if (!plan.input.resources.some((r) => r.id === resourceId)) return false;
+  const next = { ...capacityOf(plan, resourceId), ...patch };
+  const days = FULL_WEEK.filter((d) => next.days.includes(d));
+  if (!days.length) return false;
+  const cap = next.minutesPerDay && next.minutesPerDay > 0 ? Math.min(24 * 60, Math.round(next.minutesPerDay)) : null;
+  const all = { ...(plan.capacity ?? {}) };
+  if (days.length === FULL_WEEK.length && cap === null) delete all[resourceId]; else all[resourceId] = { days, minutesPerDay: cap };
+  if (Object.keys(all).length) plan.capacity = all; else delete plan.capacity;
+  syncCalendars(plan);
+  return true;
+}
+
 export function emptyPlan(name: string, startDate: string): Plan {
   const plan: Plan = {
     schema: 1, name, settings: { ...DEFAULT_SETTINGS }, seq: 1,
     input: { tenantId: TENANT, calendars: [], resources: [], absences: [], projects: [], allocations: [], tasks: [], dependencies: [], assignments: [] },
   };
-  plan.input.calendars = [buildCalendar(plan.settings, Number(startDate.slice(0, 4)))];
   addProject(plan, "Project 1", startDate);
+  syncCalendars(plan);
   return plan;
 }
 
@@ -287,6 +355,55 @@ export function moveTask(plan: Plan, id: string, delta: -1 | 1): boolean {
   return true;
 }
 
+export type DropWhere = "before" | "after" | "inside";
+
+/**
+ * Moves a task (with its children) next to another one of the same project: before it, after it, or inside it as its
+ * first subtask. A task cannot be dropped into itself or its own subtasks.
+ */
+export function moveTaskTo(plan: Plan, id: string, targetId: string, where: DropWhere): boolean {
+  const t = find(plan, id);
+  const target = find(plan, targetId);
+  if (!t || !target || id === targetId || t.projectId !== target.projectId) return false;
+  if (descendants(plan, id).includes(targetId)) return false;
+  if (where === "inside" && target.kind === "milestone") return false;
+  const oldParent = t.parentId;
+  const oldList = siblings(plan, t).filter((x) => x.id !== id);
+  const newParent = where === "inside" ? target.id : target.parentId;
+  if (newParent) t.parentId = newParent; else delete t.parentId;
+  const list = siblings(plan, t).filter((x) => x.id !== id);
+  const at = where === "inside" ? 0 : list.findIndex((x) => x.id === targetId) + (where === "after" ? 1 : 0);
+  list.splice(at, 0, t);
+  renumber(oldList);
+  renumber(list);
+  syncKind(plan, oldParent);
+  syncKind(plan, newParent);
+  dropOwnSummaryLinks(plan);
+  return true;
+}
+
+/**
+ * Adds one task per line of text copied from a spreadsheet: name, then optionally hours and people in the next
+ * columns. Returns how many were added (it stops at the plan limit).
+ */
+export function pasteTasks(plan: Plan, projectId: string, afterId: string | null, text: string): number {
+  let after = afterId;
+  let n = 0;
+  for (const line of text.split(/\r?\n/)) {
+    const cells = line.split("\t");
+    const name = cells[0]?.trim();
+    if (!name) continue;
+    const id = addTask(plan, projectId, after, name.slice(0, 200));
+    if (!id) break;
+    const minutes = cells[1] !== undefined ? parseHours(cells[1]) : null;
+    if (minutes) setWorkMinutes(plan, id, minutes);
+    if (cells[2]?.trim()) setPeople(plan, id, cells[2]);
+    after = id;
+    n++;
+  }
+  return n;
+}
+
 /** A task cannot depend on the summary that contains it (or the other way round). */
 function dropOwnSummaryLinks(plan: Plan): void {
   const ancestors = (id: string): Set<string> => {
@@ -391,6 +508,19 @@ export function setPredecessors(plan: Plan, taskId: string, text: string, rows: 
   return null;
 }
 
+/** One more finish-to-start link, as drawn on the chart from one bar to another. */
+export function addDependency(plan: Plan, predecessorId: string, successorId: string): PredecessorError | null {
+  if (predecessorId === successorId) return "self";
+  const a = find(plan, predecessorId);
+  const b = find(plan, successorId);
+  if (!a || !b || a.projectId !== b.projectId) return "unknown_row";
+  if (b.kind === "summary" || descendants(plan, successorId).includes(predecessorId) || descendants(plan, predecessorId).includes(successorId)) return "own_summary";
+  if (plan.input.dependencies.some((d) => d.predecessorId === predecessorId && d.successorId === successorId)) return null;
+  if (reaches(plan, successorId, predecessorId, [])) return "cycle";
+  plan.input.dependencies.push({ id: nextId(plan, "d"), tenantId: TENANT, predecessorId, successorId, type: "FS", lagMinutes: 0 });
+  return null;
+}
+
 // ------------------------------------------------------------------ team
 
 export function addPerson(plan: Plan, name: string): string | null {
@@ -408,15 +538,29 @@ export function renamePerson(plan: Plan, id: string, name: string): void {
 export function removePerson(plan: Plan, id: string): void {
   plan.input.resources = plan.input.resources.filter((r) => r.id !== id);
   plan.input.absences = plan.input.absences.filter((a) => a.resourceId !== id);
+  if (plan.contacts?.[id]) { const { [id]: _mail, ...rest } = plan.contacts; if (Object.keys(rest).length) plan.contacts = rest; else delete plan.contacts; }
+  if (plan.capacity?.[id]) { const { [id]: _gone, ...rest } = plan.capacity; if (Object.keys(rest).length) plan.capacity = rest; else delete plan.capacity; syncCalendars(plan); }
   if (plan.timeLog) plan.timeLog = plan.timeLog.filter((e) => e.resourceId !== id);
   const touched = new Set(plan.input.assignments.filter((a) => a.resourceId === id).map((a) => a.taskId));
   plan.input.assignments = plan.input.assignments.filter((a) => a.resourceId !== id);
   for (const taskId of touched) { const t = find(plan, taskId); if (t) shareWork(plan, t); }
 }
 
-export function addAbsence(plan: Plan, resourceId: string, from: string, to: string): boolean {
+export function addAbsence(plan: Plan, resourceId: string, from: string, to: string, reason = ""): boolean {
   if (!isLocalDate(from) || !isLocalDate(to) || from > to) return false;
-  plan.input.absences.push({ id: nextId(plan, "x"), tenantId: TENANT, resourceId, from, to });
+  const why = reason.trim().slice(0, 80);
+  plan.input.absences.push({ id: nextId(plan, "x"), tenantId: TENANT, resourceId, from, to, ...(why ? { reason: why } : {}) });
+  return true;
+}
+
+/** Email of a person; an empty text removes it. Returns false for something that is not an address. */
+export function setEmail(plan: Plan, resourceId: string, email: string): boolean {
+  if (!plan.input.resources.some((r) => r.id === resourceId)) return false;
+  const v = email.trim().toLowerCase();
+  if (v && (v.length > 120 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v))) return false;
+  const all = { ...(plan.contacts ?? {}) };
+  if (v) all[resourceId] = v; else delete all[resourceId];
+  if (Object.keys(all).length) plan.contacts = all; else delete plan.contacts;
   return true;
 }
 
@@ -426,8 +570,7 @@ export function removeAbsence(plan: Plan, id: string): void {
 
 export function setSettings(plan: Plan, patch: Partial<WorkSettings>): void {
   plan.settings = { ...plan.settings, ...patch };
-  const year = Number((plan.input.projects[0]?.startAt ?? "2026").slice(0, 4));
-  plan.input.calendars = [buildCalendar(plan.settings, year)];
+  syncCalendars(plan);
   // Project starts follow the opening time of the working day.
   for (const p of plan.input.projects) p.startAt = startTime(plan, p.startAt.slice(0, 10));
 }
@@ -553,6 +696,21 @@ export function addTimeEntry(plan: Plan, e: { date: string; taskId: string; reso
   const log = (plan.timeLog ??= []);
   if (log.length >= MAX_TIME_ENTRIES) return "limit";
   log.push({ id: nextId(plan, "h"), date: e.date, taskId: e.taskId, resourceId: e.resourceId, minutes: e.minutes, note: (e.note ?? "").trim().slice(0, 200), overtime: e.overtime === true });
+  return null;
+}
+
+/** What a person reported on one of their tasks: hours worked, the progress they see, or both. */
+export interface Report { taskId: string; resourceId: string; minutes: number; percent: number | null; date: string | null; note: string }
+
+/** Takes a report into the plan: the hours go to the time log and the progress to the task. The lead decides when. */
+export function applyReport(plan: Plan, r: Report, today: string): TimeEntryError | null {
+  const task = find(plan, r.taskId);
+  if (!task || task.kind !== "task") return "task";
+  if (r.minutes > 0) {
+    const e = addTimeEntry(plan, { date: r.date ?? today, taskId: r.taskId, resourceId: r.resourceId, minutes: r.minutes, note: r.note });
+    if (e) return e;
+  }
+  if (r.percent !== null) setProgress(plan, r.taskId, r.percent);
   return null;
 }
 

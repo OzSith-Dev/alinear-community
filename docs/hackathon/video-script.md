@@ -24,15 +24,15 @@ Source: https://github.com/OzSith-Dev/alinear-community
 
 | Time | On screen | Voice |
 |---|---|---|
-| 0:00 | "My plans" of the live app, signed in | "This is Alinear Community, my entry for the AWS Amplify 'Amplify Your Ideas' competition, in the Workplace Efficiency category." |
+| 0:00 | The front page of the live app, then sign in to "My plans" | "This is Alinear Community, my entry for the AWS Amplify 'Amplify Your Ideas' competition, in the Workplace Efficiency category." |
 | 0:10 | Open the sample plan. Grid and Gantt | "Most planners store dates. They let you put the same person on two projects in the same week and say nothing. Alinear starts from the hours a task takes and who does it." |
-| 0:22 | Hover a row, press the blue plus, type a name, 16 hours, "Ana". Dates appear | "I add a task, the work and the person. The dates come from the working calendar, holidays and time off, calculated in the browser in a few milliseconds." |
-| 0:40 | Team load tab | "This is everyone's load, day by day, across all the projects of the plan. Red means someone is asked for more hours than they have." |
+| 0:22 | Paste three rows copied from a spreadsheet (name, hours, person). Drag from the end of one bar to the next | "I paste tasks with their hours and people, and draw a dependency. The dates come from the working calendar, holidays and time off, calculated in the browser in a few milliseconds." |
+| 0:40 | Team load tab. Set one person to 4 hours per day: cells turn red | "This is everyone's load, day by day, across all the projects of the plan. People can be part-time. Red means someone is asked for more hours than they have." |
 | 0:52 | Conflicts tab. Read the first card. Press "Suggest ways out" | "Conflicts are written as sentences: who, when, by how much. And I can ask for ways out." |
 | 1:05 | The list of options | "Each option is simulated on a copy of the plan: hand the task over, lower the share of the day, or make it wait. I see how many conflicts it leaves and how far the end date moves." |
 | 1:20 | Press Apply on one. The counter changes. Press undo, then redo | "Nothing changes until I apply one. Alinear never moves the plan on its own." |
 | 1:32 | Tracking tab. Then "Set baseline". Back to Plan to show the second bar | "Tracking compares the hours expected by today with the hours earned, per project, and lists the tasks behind. A baseline remembers the dates I committed to." |
-| 1:50 | Hours tab: log 6 hours on a task. Then the Excel button | "I log worked hours against the plan, and export everything to Excel." |
+| 1:50 | Team load: "Create access link" for one person. Open it in a private window, report 3 hours and a message. Back in Progress: the report, "Take into the plan" | "Each person gets a personal link, with no account, to report hours, progress and problems. I answer, and I decide what goes into the plan." |
 | 2:02 | Settings, "Create link". Open the link in a private window | "A read-only link shows the plan to anyone, without an account." |
 | 2:14 | The two files in `migrations/` on GitHub | "There is no API server. The app talks to the AWS Amplify backend directly: managed Postgres, sign-in and a data API. Row level security decides who reads each row, a trigger enforces the plan limit, a version number catches edits from two tabs, and one function serves the shared link." |
 | 2:35 | Back to the app, toggle Spanish, then the GitHub page | "It is free, open source under the AGPL, in English and Spanish, and runs on the Amplify free plan. The link is in the description. Thanks for watching." |
@@ -42,6 +42,7 @@ Source: https://github.com/OzSith-Dev/alinear-community
 - [ ] Create your account at https://alinear-community.amplify.app and a plan with "New plan from the sample".
 - [ ] The backend is awake (sign in once; on the free plan it pauses after 7 unused days).
 - [ ] Browser window 1920 × 1080, zoom 100%, light theme, interface in English.
+- [ ] Have three spreadsheet rows (name, hours, person) on the clipboard for the paste at 0:22.
 - [ ] Rehearse the suggestion at 1:20 so you know which option you will apply and what the counter does.
 - [ ] Do not set the baseline before recording: it is set on camera at 1:32.
 - [ ] After recording, remove the shared link in Settings if you do not want it to stay open.

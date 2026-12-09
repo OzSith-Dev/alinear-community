@@ -12,6 +12,7 @@ change that installs it.
 | `@vitejs/plugin-react` | React support in Vite | 6.1.2 | MIT |
 | `typescript` | Type checking | 7.0.2 | Apache-2.0 |
 | `vitest` | Tests | 5.0.3 | MIT |
+| `@playwright/test` | Browser tests of the built app (`npm run test:e2e`), development only | 1.63.0 | Apache-2.0 |
 | `@types/node`, `@types/react`, `@types/react-dom` | Type definitions | 26.6.4, 19.3.0, 19.3.0 | MIT |
 
 The scheduling engine (`packages/scheduling`) has no dependencies.

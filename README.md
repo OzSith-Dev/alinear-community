@@ -15,10 +15,19 @@ all the projects of the plan. It never moves your plan on its own. You decide.
 
 - **Task grid and Gantt chart.** Type tasks, hours, people and predecessors like in a spreadsheet. Sections, subtasks,
   milestones, progress, undo and redo.
+- **Fast entry.** Paste rows copied from a spreadsheet (name, hours, people), drag a row to move it or to put it
+  inside a section, and drag from the end of a bar to another bar to make it wait.
 - **Scheduling from work, not from dates.** You say how many hours a task takes and who does it. Start and finish come
   from the working calendar, time off, each person's share of the day and the tasks it waits for.
 - **Team load across projects.** A day-by-day heat map of hours asked against hours available, per person, over every
   project in the plan.
+- **Part-time people.** Each person can have their own working days and hours per day, inside the plan's week.
+  Time off carries its reason.
+- **Team progress.** Each person gets a personal link, with no account, to see their own tasks and report hours
+  worked, progress and problems. The lead reads the reports, answers in a conversation per task and decides which
+  ones go into the plan. Nothing a team member sends changes the plan by itself.
+- **Notices by email.** With a person's email on file, one button opens your mail program with their late, current
+  and coming tasks and their personal link already written. The app itself sends no email.
 - **Conflicts, reported and never auto-fixed.** Over-allocations are grouped into periods ("Ana is asked for 16 h on an
   8 h day, 5 working days, 28 h over capacity") with links to the tasks involved.
 - **Suggested ways out.** For each conflict the app tries, on a copy of the plan, making a task wait, lowering a
@@ -33,7 +42,8 @@ all the projects of the plan. It never moves your plan on its own. You decide.
 - **Working week and holidays.** Daily hours, lunch break, a shorter Friday, and Chilean public holidays (optional).
 - **English and Spanish**, light and dark themes.
 - **Accounts are optional.** Without one, the plan stays in your browser. With one, plans are saved in the cloud and
-  only you can read them.
+  only you can read them. A forgotten password is recovered by an emailed link.
+- **Works on a phone**, for checking the plan and the conflicts away from the desk.
 
 | Team load | Conflicts |
 |---|---|
@@ -41,15 +51,15 @@ all the projects of the plan. It never moves your plan on its own. You decide.
 
 ### Limits of this edition
 
-One person per account, 3 plans per account, 3 projects per plan, 200 tasks per plan, 20 people per plan, one shared
-working calendar per plan, 1,000 time entries per plan. Dependencies are finish-to-start.
+One person per account, 3 plans per account, 3 projects per plan, 200 tasks per plan, 20 people per plan, one working
+week per plan (people can work part of it, not outside it), 1,000 time entries per plan, 2,000 team messages per plan. Dependencies are finish-to-start.
 
 ## How it is built
 
 ```
 apps/web              React 19 + Vite. The whole app: grid, Gantt, team load, conflicts.
 packages/scheduling   The scheduling engine. TypeScript, no dependencies, no I/O.
-migrations/           The database: one table, its grants and its row level security policies.
+migrations/           The database: three tables, their grants and their row level security policies.
 amplify.jsonc         AWS Amplify app: static build + managed backend (Postgres, sign-in, Data API).
 ```
 
@@ -57,14 +67,18 @@ There is no API server. The schedule is recalculated in the browser on every cha
 milliseconds), and the browser talks to the AWS Amplify backend directly:
 
 - **Sign-in** is the backend's email and password sign-in.
-- **Storage** is one Postgres table, `plans`, with one row per plan and the plan itself as a JSON document.
+- **Storage** is one Postgres table, `plans`, with one row per plan and the plan itself as a JSON document, plus
+  two small tables for personal links and team messages.
 - **Authorization** is row level security: each policy compares the row's `owner_id` with the signed-in user. The key
   shipped in the browser bundle is a publishable key; it grants nothing beyond what those policies allow.
 - **Concurrent edits** (two tabs, two devices) are caught with a version number: a save only succeeds if the row still
   has the version this tab loaded.
 - **The 3-plans limit** is a trigger in the same migration, so it holds even for a client that skips the app.
-- **Sharing by link** is the one place a visitor reads a row they do not own. The table stays owner-only; a single
-  database function returns the plan whose unguessable token the visitor presents, and nothing else.
+- **Sharing by link** lets a visitor read a row they do not own. The table stays owner-only; a single database
+  function returns the plan whose unguessable token the visitor presents, and nothing else.
+- **Team progress** works the same way. A team member never touches a table: three functions answer only for the
+  personal link they hold (their plan without the team's emails, their conversation, and a report on a task that is
+  assigned to them). The owner can mark a report as taken but cannot rewrite what the person sent.
 
 The engine works in whole minutes and local dates, never floating-point hours or time-zone-shifted days. A person's
 capacity on a day is their calendar, minus time off, times their share of the day on that assignment. A section adds up
@@ -80,6 +94,7 @@ npm run dev          # http://localhost:5173, local mode: the plan is stored in 
 npm test             # engine and plan-model tests (Vitest)
 npm run typecheck
 npm run build        # production build in apps/web/dist
+npm run test:e2e     # browser tests of the built app (once: npx playwright install chromium)
 npm run demo:engine  # the engine on its acceptance cases, in the terminal
 ```
 

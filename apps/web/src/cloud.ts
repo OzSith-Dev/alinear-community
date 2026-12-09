@@ -61,6 +61,20 @@ export async function signUp(name: string, email: string, password: string): Pro
   return user ? { user } : { verify: true };
 }
 
+/** Emails a link to choose a new password. The answer is the same whether or not the address has an account. */
+export async function requestReset(email: string): Promise<Key | null> {
+  const { error } = await backend().auth.requestPasswordReset({ email, redirectTo: `${window.location.origin}/` });
+  return error && (error as ErrorLike).status === 0 ? "errNetwork" : null;
+}
+
+/** Sets the new password with the token of the emailed link (valid for one hour, single use). */
+export async function resetPassword(token: string, newPassword: string): Promise<Key | null> {
+  const { error } = await backend().auth.resetPassword({ token, newPassword });
+  if (!error) return null;
+  const e = error as ErrorLike;
+  return e.status === 0 ? "errNetwork" : e.code === "PASSWORD_TOO_SHORT" ? "errPassword" : "errResetLink";
+}
+
 export async function signOut(): Promise<void> {
   await backend().auth.signOut();
 }
@@ -126,5 +140,79 @@ export async function savePlan(id: string, expectedVersion: number, plan: Plan):
 
 export async function deletePlan(id: string): Promise<boolean> {
   const { error } = await backend().from("plans").delete().eq("id", id);
+  return !error;
+}
+
+// ------------------------------------------------------------------ team progress
+
+/** A message or a report on a task, from the person it is assigned to or from the plan's owner. */
+export interface Update {
+  id: string; taskId: string; resourceId: string; author: "member" | "owner"; body: string;
+  minutes: number; percent: number | null; date: string | null; applied: boolean; createdAt: string;
+}
+interface UpdateRow { id: string; task_id: string; resource_id?: string; author: "member" | "owner"; body: string; minutes: number; percent: number | null; work_date: string | null; applied: boolean; created_at: string }
+const toUpdate = (r: UpdateRow, resourceId = ""): Update => ({
+  id: r.id, taskId: r.task_id, resourceId: r.resource_id ?? resourceId, author: r.author, body: r.body, minutes: r.minutes, percent: r.percent,
+  date: r.work_date, applied: r.applied, createdAt: r.created_at,
+});
+
+export const memberUrl = (token: string): string => `${window.location.origin}/?member=${token}`;
+
+/** Personal links of a plan, by resource id. */
+export async function listMemberLinks(planId: string): Promise<Record<string, string> | null> {
+  const { data, error } = await backend().from("member_links").select("token, resource_id").eq("plan_id", planId);
+  if (error) return null;
+  return Object.fromEntries((data as Array<{ token: string; resource_id: string }>).map((r) => [r.resource_id, r.token]));
+}
+
+export async function createMemberLink(planId: string, resourceId: string): Promise<string | null> {
+  const { data, error } = await backend().from("member_links").insert({ plan_id: planId, resource_id: resourceId }).select("token");
+  const row = (data as Array<{ token: string }> | null)?.[0];
+  return error || !row ? null : row.token;
+}
+
+export async function removeMemberLink(planId: string, resourceId: string): Promise<boolean> {
+  const { error } = await backend().from("member_links").delete().eq("plan_id", planId).eq("resource_id", resourceId);
+  return !error;
+}
+
+export async function listUpdates(planId: string): Promise<Update[] | null> {
+  const { data, error } = await backend().from("updates").select("id, task_id, resource_id, author, body, minutes, percent, work_date, applied, created_at").eq("plan_id", planId).order("created_at", { ascending: true });
+  return error ? null : (data as UpdateRow[]).map((r) => toUpdate(r));
+}
+
+/** The owner's answer in the conversation of a task with the person it is assigned to. */
+export async function postAnswer(planId: string, resourceId: string, taskId: string, body: string): Promise<boolean> {
+  const { error } = await backend().from("updates").insert({ plan_id: planId, resource_id: resourceId, task_id: taskId, author: "owner", body: body.trim().slice(0, 1000) });
+  return !error;
+}
+
+/** Marks reports as taken into the plan. */
+export async function markApplied(ids: string[]): Promise<boolean> {
+  let ok = true;
+  for (const id of ids) {
+    const { error } = await backend().from("updates").update({ applied: true }).eq("id", id);
+    if (error) ok = false;
+  }
+  return ok;
+}
+
+const isToken = (token: string): boolean => /^[0-9a-f-]{36}$/i.test(token);
+
+/** The plan behind a personal link and whose link it is. Null when the link was revoked. */
+export async function memberPlan(link: string): Promise<{ plan: Plan; resourceId: string } | null> {
+  if (!cloudEnabled || !isToken(link)) return null;
+  const { data, error } = await backend().rpc("member_plan", { link });
+  const row = (Array.isArray(data) ? data[0] : data) as { doc?: unknown; resource_id?: string } | null | undefined;
+  return !error && row && isPlan(row.doc) && row.resource_id ? { plan: row.doc, resourceId: row.resource_id } : null;
+}
+
+export async function memberUpdates(link: string, resourceId: string): Promise<Update[] | null> {
+  const { data, error } = await backend().rpc("member_updates", { link });
+  return error || !Array.isArray(data) ? null : (data as UpdateRow[]).map((r) => toUpdate(r, resourceId));
+}
+
+export async function memberPost(link: string, r: { taskId: string; body: string; minutes: number; percent: number | null; date: string | null }): Promise<boolean> {
+  const { error } = await backend().rpc("member_post", { link, task: r.taskId, message: r.body.trim().slice(0, 1000), worked: r.minutes, progress: r.percent, worked_on: r.date });
   return !error;
 }

@@ -1,9 +1,9 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, X, ArrowDown, ArrowUp, Diamond, IndentDecrease, IndentIncrease, Plus, Trash2, ZoomIn, ZoomOut, CalendarDays, AlertTriangle } from "lucide-react";
+import { ArrowLeft, ArrowRight, GripVertical, X, ArrowDown, ArrowUp, Diamond, IndentDecrease, IndentIncrease, Plus, Trash2, ZoomIn, ZoomOut, CalendarDays, AlertTriangle } from "lucide-react";
 import { calendarIntervalsOn, isoWeekday } from "@alinear/scheduling";
 import { monthLabel, shortDate, type Key, type Lang, type T } from "../i18n.ts";
 import {
-  MAX_PROJECTS, MAX_TASKS, addProject, addTask, addTaskInside, hoursText, indent, moveTask, outdent, parseHours, peopleText, predecessorsText, removeProject, removeTask, renameTask,
+  MAX_PROJECTS, MAX_TASKS, addDependency, moveTaskTo, pasteTasks, type DropWhere, addProject, addTask, addTaskInside, hoursText, indent, moveTask, outdent, parseHours, peopleText, predecessorsText, removeProject, removeTask, renameTask,
   rowsOf, setMilestone, setPeople, setPredecessors, setProgress, setWorkMinutes, updateProject, type Overload, type PredecessorError, type Row,
 } from "../model.ts";
 import type { PlanStore } from "../store.ts";
@@ -15,9 +15,11 @@ const ZOOMS = [6, 10, 16, 24, 34];
 const PRED_ERROR: Record<PredecessorError, Key> = { unknown_row: "errUnknownRow", self: "errSelf", cycle: "errCycle", own_summary: "errOwnSummary" };
 
 /** Text cell that keeps a draft while typing and commits on Enter or when it loses focus. */
-export function Cell({ value, onCommit, className, placeholder, align, disabled, inputRef, onEnter, onFocus, label }: {
+export function Cell({ value, onCommit, className, placeholder, align, disabled, inputRef, onEnter, onFocus, onPasteRows, label }: {
   value: string; onCommit: (v: string) => void; className?: string; placeholder?: string; align?: "right"; disabled?: boolean;
   inputRef?: (el: HTMLInputElement | null) => void; onEnter?: () => void; onFocus?: () => void; label: string;
+  /** Called instead of a normal paste when the clipboard holds several rows or columns (copied from a spreadsheet). */
+  onPasteRows?: (text: string) => void;
 }) {
   const [draft, setDraft] = useState(value);
   useEffect(() => setDraft(value), [value]);
@@ -27,6 +29,13 @@ export function Cell({ value, onCommit, className, placeholder, align, disabled,
       ref={inputRef} className={`cell ${className ?? ""}`} value={draft} placeholder={placeholder} disabled={disabled} aria-label={label}
       style={align ? { textAlign: align } : undefined}
       onChange={(e) => setDraft(e.target.value)} onFocus={onFocus} onBlur={commit}
+      onPaste={onPasteRows ? (e) => {
+        const text = e.clipboardData.getData("text/plain");
+        if (!/[\n\t]/.test(text.trim())) return;
+        e.preventDefault();
+        setDraft(value);
+        onPasteRows(text);
+      } : undefined}
       onKeyDown={(e) => {
         if (e.key === "Enter") { commit(); onEnter?.(); }
         else if (e.key === "Escape") { setDraft(value); (e.target as HTMLInputElement).blur(); }
@@ -45,6 +54,9 @@ export function PlanView({ store, projectId, onProject, overloads, focusTask, t,
   const [notice, setNotice] = useState<string | null>(null);
   const [zoom, setZoom] = useState(2);
   const [insertHint, setInsertHint] = useState<string | null>(null);
+  const [dragId, setDragId] = useState<string | null>(null);
+  const [drop, setDrop] = useState<{ id: string; where: DropWhere } | null>(null);
+  const [linking, setLinking] = useState<{ from: string; x1: number; y1: number; x2: number; y2: number } | null>(null);
   const nameRefs = useRef(new Map<string, HTMLInputElement>());
   const pendingFocus = useRef<string | null>(focusTask);
   const ganttRef = useRef<HTMLDivElement | null>(null);
@@ -90,6 +102,48 @@ export function PlanView({ store, projectId, onProject, overloads, focusTask, t,
     if (created) { pendingFocus.current = created; setSelected(created); }
   };
   const act = (fn: (id: string) => void) => { if (selected) fn(selected); };
+
+  /** Rows copied from a spreadsheet land below the row they were pasted on; an empty row is replaced by them. */
+  const pasteRows = (r: Row, text: string) => {
+    let n = 0;
+    apply((d) => {
+      n = pasteTasks(d, project.id, r.task.id, text);
+      if (!n) return false;
+      if (!r.task.name && !r.task.workMinutes && !r.hasChildren) removeTask(d, r.task.id);
+    });
+    setNotice(n ? t("pasted", { n }) : t("taskLimit", { n: MAX_TASKS }));
+  };
+
+  /** Where a dragged row would land on the row under the pointer: its upper half, its lower half, or inside a section. */
+  const dropAt = (e: React.DragEvent, r: Row): DropWhere => {
+    const box = e.currentTarget.getBoundingClientRect();
+    if (e.clientY < box.top + box.height / 2) return "before";
+    return r.hasChildren ? "inside" : "after";
+  };
+
+  /** Dragging from the end of a bar to another bar makes the second one wait for the first. */
+  const startLink = (e: React.PointerEvent, from: string) => {
+    const body = (e.currentTarget as HTMLElement).closest(".gantt-body");
+    if (!body) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const at = (ev: { clientX: number; clientY: number }) => { const b = body.getBoundingClientRect(); return { x: ev.clientX - b.left, y: ev.clientY - b.top }; };
+    const p0 = at(e);
+    setLinking({ from, x1: p0.x, y1: p0.y, x2: p0.x, y2: p0.y });
+    const move = (ev: PointerEvent) => { const p = at(ev); setLinking((l) => (l ? { ...l, x2: p.x, y2: p.y } : l)); };
+    const up = (ev: PointerEvent) => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      setLinking(null);
+      const to = document.elementFromPoint(ev.clientX, ev.clientY)?.closest<HTMLElement>("[data-task]")?.dataset.task;
+      if (!to || to === from) return;
+      let err: PredecessorError | null = null;
+      apply((d) => { err = addDependency(d, from, to); if (err) return false; });
+      if (err) setNotice(t(PRED_ERROR[err]));
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
   const selRow = rows.find((r) => r.task.id === selected);
 
   const months = useMemo(() => {
@@ -164,7 +218,17 @@ export function PlanView({ store, projectId, onProject, overloads, focusTask, t,
             const over = conflicted.has(r.task.id);
             const missing = leaf && r.task.workMinutes > 0 && s && !s.scheduled;
             return (
-              <div key={r.task.id} role="row" className={`grid-row ${r.task.kind} ${selected === r.task.id ? "sel" : ""}`} style={{ height: ROW_H }} onFocusCapture={() => setSelected(r.task.id)}>
+              <div key={r.task.id} role="row" data-row={r.task.id} className={`grid-row ${r.task.kind} ${selected === r.task.id ? "sel" : ""} ${dragId === r.task.id ? "dragging" : ""} ${drop?.id === r.task.id ? `drop-${drop.where}` : ""}`} style={{ height: ROW_H }} onFocusCapture={() => setSelected(r.task.id)}
+                onDragOver={(e) => { if (!dragId || dragId === r.task.id) return; e.preventDefault(); e.dataTransfer.dropEffect = "move"; const where = dropAt(e, r); if (drop?.id !== r.task.id || drop.where !== where) setDrop({ id: r.task.id, where }); }}
+                onDrop={(e) => {
+                  if (!dragId) return;
+                  e.preventDefault();
+                  const id = dragId;
+                  const where = dropAt(e, r);
+                  setDragId(null); setDrop(null);
+                  apply((d) => { if (!moveTaskTo(d, id, r.task.id, where)) return false; });
+                  setSelected(id);
+                }}>
                 <span className="c-acts">
                   <button type="button" className="mini go" tabIndex={-1} title={t("outdent")} aria-label={t("outdent")} disabled={r.depth === 0} onClick={() => apply((d) => { if (!outdent(d, r.task.id)) return false; })}><ArrowLeft size={12} /></button>
                   <button type="button" className="mini go" tabIndex={-1} title={t("indent")} aria-label={t("indent")} onClick={() => apply((d) => { if (!indent(d, r.task.id)) return false; })}><ArrowRight size={12} /></button>
@@ -178,13 +242,16 @@ export function PlanView({ store, projectId, onProject, overloads, focusTask, t,
                     <span className="insert-label">{t(r.hasChildren ? "newInside" : "newBelow", { name: r.task.name || t("taskNamePlaceholder") })}</span>
                   </span>
                 )}
-                <span className="c-num" title={over ? t("overloaded") : missing ? t("unscheduled") : undefined}>
-                  {over || missing ? <AlertTriangle size={13} className={over ? "bad" : "warn"} /> : r.number}
+                <span className="c-num" draggable title={over ? t("overloaded") : missing ? t("unscheduled") : t("dragRow")}
+                  onDragStart={(e) => { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", r.task.name || String(r.number)); setDragId(r.task.id); }}
+                  onDragEnd={() => { setDragId(null); setDrop(null); }}>
+                  <span className="num">{over || missing ? <AlertTriangle size={13} className={over ? "bad" : "warn"} /> : r.number}</span>
+                  <GripVertical size={13} className="grip" aria-hidden="true" />
                 </span>
                 <span className="c-name" style={{ paddingLeft: 6 + r.depth * 18 }}>
                   {r.task.kind === "milestone" && <Diamond size={11} className="ms" />}
                   <Cell label={t("colTask")} value={r.task.name} placeholder={t("taskNamePlaceholder")} onCommit={(v) => apply((d) => renameTask(d, r.task.id, v))}
-                    inputRef={(el) => { if (el) nameRefs.current.set(r.task.id, el); else nameRefs.current.delete(r.task.id); }} onEnter={() => add(r.task.id)} />
+                    inputRef={(el) => { if (el) nameRefs.current.set(r.task.id, el); else nameRefs.current.delete(r.task.id); }} onEnter={() => add(r.task.id)} onPasteRows={(text) => pasteRows(r, text)} />
                 </span>
                 <span className="c-hours">
                   {leaf
@@ -246,6 +313,7 @@ export function PlanView({ store, projectId, onProject, overloads, focusTask, t,
                     : `M${a.x2},${y1} H${turn} V${y2 - Math.sign(y2 - y1) * (ROW_H / 2)} H${b.x1 - 6} V${y2} H${b.x1}`;
                   return <path key={dep.id} d={path} />;
                 })}
+                {linking && <line className="linking" x1={linking.x1} y1={linking.y1} x2={linking.x2} y2={linking.y2} />}
               </svg>
               {rows.map((r, i) => {
                 const b = bar(r);
@@ -253,7 +321,7 @@ export function PlanView({ store, projectId, onProject, overloads, focusTask, t,
                 const top = i * ROW_H;
                 const w = b.x2 - b.x1;
                 const over = conflicted.has(r.task.id);
-                if (r.task.kind === "milestone") return <span key={r.task.id} className="gbar-ms" style={{ left: b.x1 - 7, top: top + ROW_H / 2 - 7 }} title={r.task.name} />;
+                if (r.task.kind === "milestone") return <span key={r.task.id} className="gbar-ms" data-task={r.task.id} style={{ left: b.x1 - 7, top: top + ROW_H / 2 - 7 }} title={r.task.name} />;
                 if (r.task.kind === "summary") return <span key={r.task.id} className="gbar-sum" style={{ left: b.x1, top: top + ROW_H / 2 - 4, width: w }} title={r.task.name} />;
                 const pct = r.task.percentComplete ?? 0;
                 const who = peopleText(plan, r.task.id);
@@ -262,11 +330,12 @@ export function PlanView({ store, projectId, onProject, overloads, focusTask, t,
                 const bx2 = base ? xOf(range, dayWidth, base.finish) : 0;
                 return (<Fragment key={r.task.id}>
                   {base && Math.abs(bx2 - b.x2) > 1 && <span className="gbar-base" style={{ left: bx1, top: top + ROW_H - 9, width: Math.max(3, bx2 - bx1) }} title={`${t("trBaseline")}: ${shortDate(lang, base.finish)}`} />}
-                  <span key={r.task.id} className={`gbar ${pct >= 100 ? "done" : ""} ${over ? "over" : ""} ${selected === r.task.id ? "sel" : ""}`} style={{ left: b.x1, top: top + 6, width: w, height: ROW_H - 12 }}
+                  <span key={r.task.id} data-task={r.task.id} className={`gbar ${linking && linking.from !== r.task.id ? "target" : ""} ${pct >= 100 ? "done" : ""} ${over ? "over" : ""} ${selected === r.task.id ? "sel" : ""}`} style={{ left: b.x1, top: top + 6, width: w, height: ROW_H - 12 }}
                     title={`${r.task.name} · ${hoursText(r.task.workMinutes)} h${who ? ` · ${who}` : ""}${over ? ` · ${t("overloaded")}` : ""}`} onClick={() => { setSelected(r.task.id); pendingFocus.current = r.task.id; }}>
                     {pct > 0 && pct < 100 && <span className="progress" style={{ width: `${pct}%` }} />}
                     <span className="who">{w > 60 ? who : ""}</span>
                     <span className="after-label">{hoursText(r.task.workMinutes)} h</span>
+                    <span className="link-dot" title={t("dragLink")} onPointerDown={(e) => startLink(e, r.task.id)} onClick={(e) => e.stopPropagation()} />
                   </span>
                 </Fragment>);
               })}

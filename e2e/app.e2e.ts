@@ -1,0 +1,130 @@
+import { expect, test, type Page } from "@playwright/test";
+
+const names = (page: Page) => page.locator(".grid-row:not(.add) .c-name input").evaluateAll((els) => els.map((e) => (e as HTMLInputElement).value));
+
+async function openSample(page: Page) {
+  await page.goto("/");
+  await expect(page.locator(".landing h1")).toBeVisible();
+  await page.getByRole("button", { name: "Try it now, no account" }).first().click();
+  await expect(page.locator(".grid-row:not(.add)").first()).toBeVisible();
+}
+
+test("the front page explains the app and lets a visitor in without an account", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  await openSample(page);
+  expect((await names(page)).length).toBeGreaterThan(5);
+  await expect(page.locator(".gbar").first()).toBeVisible();
+  // The plan stays in this browser: a reload opens it again instead of the front page.
+  await page.reload();
+  await expect(page.locator(".grid-row:not(.add)").first()).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("rows copied from a spreadsheet are pasted as tasks with hours and people", async ({ page }) => {
+  await openSample(page);
+  const before = await names(page);
+  const first = page.locator(".grid-row:not(.add) .c-name input").first();
+  await first.focus();
+  await first.evaluate((el, text) => {
+    const data = new DataTransfer();
+    data.setData("text/plain", text);
+    el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+  }, "Pasted one\t8\tZoe\nPasted two\t1.5\n");
+  await expect(page.locator(".notice")).toContainText("2 tasks pasted");
+  const after = await names(page);
+  expect(after.length).toBe(before.length + 2);
+  expect(after).toContain("Pasted one");
+  const row = page.locator(".grid-row", { has: page.locator('input[value="Pasted one"]') });
+  await expect(row.locator(".c-hours input")).toHaveValue("8");
+  await expect(row.locator(".c-people input")).toHaveValue("Zoe");
+});
+
+test("a row is dragged to another place and undo puts it back", async ({ page }) => {
+  await openSample(page);
+  const before = await names(page);
+  const leaves = page.locator(".grid-row.task");
+  const a = await leaves.nth(0).locator(".c-name input").inputValue();
+  const b = await leaves.nth(1).locator(".c-name input").inputValue();
+  await leaves.nth(0).hover();
+  const target = await leaves.nth(1).boundingBox();
+  await leaves.nth(0).locator(".c-num").dragTo(leaves.nth(1), { targetPosition: { x: 200, y: target!.height - 4 } });
+  const after = await names(page);
+  expect(after.indexOf(a)).toBeGreaterThan(after.indexOf(b));
+  await page.getByRole("button", { name: "Undo" }).click();
+  expect(await names(page)).toEqual(before);
+});
+
+test("dragging from the end of a bar to another bar makes the second task wait", async ({ page }) => {
+  await openSample(page);
+  // Two fresh tasks with hours and a person, so both have a bar.
+  const first = page.locator(".grid-row:not(.add) .c-name input").first();
+  await first.focus();
+  await first.evaluate((el) => {
+    const data = new DataTransfer();
+    data.setData("text/plain", "Link from\t8\tZoe\nLink to\t8\tZoe\n");
+    el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+  });
+  const rows = page.locator(".grid-row:not(.add)");
+  const from = rows.filter({ has: page.locator('input[value="Link from"]') });
+  const to = rows.filter({ has: page.locator('input[value="Link to"]') });
+  const fromNumber = (await from.locator(".c-num .num").textContent())!.trim();
+  await expect(to.locator(".c-after input")).toHaveValue("");
+  const bars = page.locator(".gbar");
+  const fromBar = bars.filter({ has: page.locator(".link-dot") }).nth(1);
+  const toBar = bars.nth(2);
+  await fromBar.scrollIntoViewIfNeeded();
+  await fromBar.hover();
+  const dot = await fromBar.locator(".link-dot").boundingBox();
+  const box = await toBar.boundingBox();
+  await page.mouse.move(dot!.x + dot!.width / 2, dot!.y + dot!.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box!.x + box!.width / 2, box!.y + box!.height / 2, { steps: 6 });
+  await page.mouse.up();
+  await expect(to.locator(".c-after input")).toHaveValue(fromNumber);
+});
+
+test("a part-time person has fewer hours in the team load", async ({ page }) => {
+  await openSample(page);
+  await page.getByRole("button", { name: "Team load" }).click();
+  const card = page.locator(".card").first();
+  await card.getByLabel("Hours per day").fill("4");
+  await card.getByLabel("Hours per day").press("Enter");
+  await card.locator(".seg.days button").nth(4).click();
+  await expect(card.locator(".seg.days button.on")).toHaveCount(4);
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(card.locator(".seg.days button.on")).toHaveCount(5);
+});
+
+test("the app fits a phone without sideways scrolling of the page", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.goto("/");
+  await expect(page.locator(".landing h1")).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.getByRole("button", { name: "Try it now, no account" }).first().click();
+  await expect(page.locator(".grid-row:not(.add)").first()).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.getByRole("button", { name: "Conflicts" }).click();
+  await expect(page.locator(".page h2").first()).toBeVisible();
+});
+
+test("the team keeps emails and reasons for time off, and progress lists each person's tasks", async ({ page }) => {
+  await openSample(page);
+  await page.getByRole("button", { name: "Team load" }).click();
+  const card = page.locator(".card").first();
+  await expect(card.getByRole("button", { name: "Notify" })).toBeDisabled();
+  await card.getByLabel("Email").fill("not an address");
+  await card.getByLabel("Email").press("Enter");
+  await expect(card.getByRole("alert")).toContainText("email address");
+  await card.getByLabel("Email").fill("ana@acme.test");
+  await card.getByLabel("Email").press("Enter");
+  await expect(card.getByRole("button", { name: "Notify" })).toBeEnabled();
+  await card.getByRole("button", { name: "Add time off" }).click();
+  await card.getByLabel("Reason").fill("Sick leave");
+  await card.locator(".absence-form button[type=submit]").click();
+  await expect(card.locator(".absence").last()).toContainText("Sick leave");
+  // Without an account there is nowhere to keep messages: the tasks are listed and the screen says why.
+  await page.getByRole("button", { name: "Progress" }).click();
+  await expect(page.locator(".notice")).toContainText("need an account");
+  await expect(page.locator("table.pick tbody tr").first()).toBeVisible();
+});
