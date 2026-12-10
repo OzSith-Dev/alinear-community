@@ -174,6 +174,16 @@ test("the plan is renamed with the pencil in the top bar and the history tells w
   await expect(page.locator(".history")).toContainText("33 h");
 });
 
+test("the front page opens Vigía's case on the morning of the bad news, with no account", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "See a promised date saved in time" }).click();
+  const delivery = page.locator(".vg-card").nth(0);
+  await expect(delivery).toContainText("You are still in time");
+  await expect(delivery).toContainText("6 h do not fit");
+  await expect(delivery.locator(".solution")).toHaveCount(3);
+  await expect(page.locator(".vg-card").nth(1)).toContainText("On track");
+});
+
 test("Vigía warns while there is still a way out, and approving it leaves the protected commitment alone", async ({ page }) => {
   await openSample(page);
   await page.getByRole("button", { name: "Vigía" }).click();

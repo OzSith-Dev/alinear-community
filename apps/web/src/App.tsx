@@ -9,6 +9,7 @@ import { samplePlan } from "./sample.ts";
 import { loadLocalPlan, saveLocalPlan, usePlanStore } from "./store.ts";
 import { todayLocal } from "./timeline.ts";
 import { LandingView } from "./views/LandingView.tsx";
+import { reportSlip, vigiaCase } from "./vigia-case.ts";
 import { ConflictsView } from "./views/ConflictsView.tsx";
 import { PlanView } from "./views/PlanView.tsx";
 import { PlansView } from "./views/PlansView.tsx";
@@ -117,6 +118,16 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Vigía's worked case, opened from the front page on the morning the bad news arrives.
+  const [demo, setDemo] = useState<Plan | null>(null);
+  const openCase = useCallback(() => {
+    // Without an account the plan lives in this browser: ask before the case takes its place.
+    if (isPlan(loadLocalPlan()) && !window.confirm(t("landCaseConfirm"))) return;
+    const c = vigiaCase(lang);
+    setDemo(reportSlip(c.plan, c.ids));
+    setSession({ s: "local" });
+  }, [lang, t]);
+
   const banner = stale && (
     <div className="banner" role="status">{t("newVersion")} <button type="button" className="link" onClick={() => window.location.reload()}>{t("refresh")}</button></div>
   );
@@ -140,7 +151,7 @@ export function App() {
         {banner}
         <LandingView t={t} lang={lang} onLang={changeLang} repo={REPO} resetToken={resetToken}
           onResetDone={() => { window.history.replaceState(null, "", "/"); setResetToken(null); if (session.s === "user") void leave(); }}
-          onUser={(user) => setSession({ s: "user", user })} onLocal={() => setSession({ s: "local" })} />
+          onUser={(user) => setSession({ s: "user", user })} onLocal={() => setSession({ s: "local" })} onCase={openCase} />
         <Footer t={t} />
       </>
     );
@@ -166,11 +177,11 @@ export function App() {
     <>
       {banner}
       <Workspace
-        key={open ? `${open.id}:${open.nonce}` : "local"}
-        initial={open ? open.plan : localPlan}
+        key={open ? `${open.id}:${open.nonce}` : demo ? "case" : "local"}
+        initial={open ? open.plan : demo ?? localPlan}
         cloud={open ? { id: open.id, version: open.version, shareToken: open.shareToken } : null}
         user={session.s === "user" ? session.user : null}
-        startTab={open?.tab ?? "plan"}
+        startTab={open?.tab ?? (demo ? "vigia" : "plan")}
         t={t} lang={lang} onLang={changeLang}
         onBack={() => setOpen(null)}
         onReload={() => { if (open) void openPlan(open.id); }}
@@ -197,7 +208,7 @@ function Workspace({ initial, cloud, user, readOnly = false, startTab = "plan", 
   const [status, setStatus] = useState<SaveStatus>("saved");
 
   // The tour opens by itself once, for a visitor trying the app without an account on a plan that has conflicts to show.
-  const [tour, setTour] = useState<number | null>(() => (!cloud && !readOnly && !tourSeen() && computed.result.conflicts.length > 0 ? 0 : null));
+  const [tour, setTour] = useState<number | null>(() => (!cloud && !readOnly && startTab === "plan" && !tourSeen() && computed.result.conflicts.length > 0 ? 0 : null));
   const [history, setHistory] = useState(false);
   const [historyKey, setHistoryKey] = useState(0);
   const closeHistory = useCallback(() => setHistory(false), []);

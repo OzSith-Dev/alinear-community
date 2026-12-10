@@ -1,4 +1,4 @@
-import { CalendarRange, Code2, Flame, LineChart, Lock, Play, Share2, Users } from "lucide-react";
+import { BellRing, CalendarRange, Code2, Flame, LineChart, Lock, Play, Share2, Users } from "lucide-react";
 import type { CloudUser } from "../cloud.ts";
 import type { Key, Lang, T } from "../i18n.ts";
 import { isDark, useTheme } from "../theme.ts";
@@ -20,8 +20,8 @@ const SHOTS: Array<{ file: string; caption: Key }> = [
 ];
 
 /** Public front page: what the app is, a way in without an account, and the account form. */
-export function LandingView({ t, lang, onLang, repo, onUser, onLocal, resetToken, onResetDone }: {
-  t: T; lang: Lang; onLang: (l: Lang) => void; repo: string; onUser: (u: CloudUser) => void; onLocal: () => void; resetToken: string | null; onResetDone: () => void;
+export function LandingView({ t, lang, onLang, repo, onUser, onLocal, onCase, resetToken, onResetDone }: {
+  t: T; lang: Lang; onLang: (l: Lang) => void; repo: string; onUser: (u: CloudUser) => void; onLocal: () => void; onCase: () => void; resetToken: string | null; onResetDone: () => void;
 }) {
   const { theme } = useTheme();
   return (
@@ -44,6 +44,7 @@ export function LandingView({ t, lang, onLang, repo, onUser, onLocal, resetToken
           <p>{t("landLead")}</p>
           <div className="hero-actions">
             <button type="button" className="btn primary big" onClick={onLocal}><Play size={16} /> {t("landTry")}</button>
+            <button type="button" className="btn big" onClick={onCase}><BellRing size={16} /> {t("landCase")}</button>
             <a className="btn big" href={repo} target="_blank" rel="noreferrer"><Code2 size={16} /> {t("landSource")}</a>
           </div>
           <p className="small">{t("landFree")}</p>
