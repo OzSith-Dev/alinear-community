@@ -119,3 +119,11 @@ export function latestWins() {
     }, () => (ticket !== latest ? "stale" as const : "failed" as const));
   };
 }
+
+/**
+ * Whether the notices are behind the plan after a write: a failure of the latest save says so, a success of the
+ * latest clears it, and an outdated answer changes nothing (the newer one decides).
+ */
+export function nextAlertsBehind(was: boolean, outcome: "written" | "stale" | "failed"): boolean {
+  return outcome === "stale" ? was : outcome === "failed";
+}

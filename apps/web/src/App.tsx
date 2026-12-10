@@ -23,7 +23,7 @@ import { MemberView } from "./views/MemberView.tsx";
 import { EditableName } from "./views/EditableName.tsx";
 import { HistoryPanel } from "./views/HistoryPanel.tsx";
 import { VigiaView } from "./views/VigiaView.tsx";
-import { latestWins, runInWorker, useVigiaJob } from "./vigia-client.ts";
+import { latestWins, nextAlertsBehind, runInWorker, useVigiaJob } from "./vigia-client.ts";
 import type { VigiaScreen } from "./vigia-work.ts";
 import { Tour, markTourSeen, tourSeen, type TourTab } from "./views/Tour.tsx";
 import { LangToggle, ThemeButton, UserMenu } from "./views/UserMenu.tsx";
@@ -240,6 +240,8 @@ function Workspace({ initial, cloud, user, readOnly = false, startTab = "plan", 
   // The notices written after each save: only those of the last plan saved, whatever order the answers arrive in.
   const alertsWriter = useRef<ReturnType<typeof latestWins> | null>(null);
   alertsWriter.current ??= latestWins();
+  // The plan can be saved while its notices are not: that is said apart, never folded into "Saved".
+  const [alertsBehind, setAlertsBehind] = useState(false);
   const cloudId = cloud?.id ?? null;
   const share = useMemo(() => ({
     available: cloudId !== null, token: shareToken,
@@ -264,6 +266,16 @@ function Workspace({ initial, cloud, user, readOnly = false, startTab = "plan", 
     revoke: async (resourceId: string) => { if (!cloudId) return; if (await removeMemberLink(cloudId, resourceId).catch(() => false)) setLinks((l) => { const { [resourceId]: _gone, ...rest } = l; return rest; }); },
   }), [cloudId, readOnly, links, canMail, lang]);
 
+  /** Writes the notices of a saved plan. Two saves in a row can answer in reverse order: the older answer is dropped. */
+  const writeAlerts = useCallback((doc: Plan) => {
+    if (!cloudId) return;
+    const at = doc.demoNow ?? `${todayLocal()}T${new Date().toTimeString().slice(0, 5)}`;
+    void alertsWriter.current!(
+      (signal) => runInWorker({ kind: "screen", plan: doc, now: at }, signal),
+      async (r) => { if (r.kind !== "screen" || !(await syncAlerts(cloudId, r.alerts).catch(() => false))) throw new Error("alerts"); },
+    ).then((outcome) => setAlertsBehind((was) => nextAlertsBehind(was, outcome)));
+  }, [cloudId]);
+
   const flush = useCallback(async () => {
     if (!cloudId || inFlight.current || !pending.current) return;
     const doc = pending.current;
@@ -282,18 +294,11 @@ function Workspace({ initial, cloud, user, readOnly = false, startTab = "plan", 
     const entry = describeSave(lastSaved.current, doc);
     if (entry) void addEvent(cloudId, actor, entry).then(() => setHistoryKey((k) => k + 1)).catch(() => undefined);
     lastSaved.current = doc;
-    // Vigía's inbox follows the plan just saved; the scheduled check does the same with the browser closed.
-    if (doc.commitments?.length || entry?.changes.some((c) => c.k === "commitment_removed")) {
-      const at = doc.demoNow ?? `${todayLocal()}T${new Date().toTimeString().slice(0, 5)}`;
-      // Worked out in a worker, so a large plan does not freeze the screen after each save.
-      // Two saves in a row can answer in reverse order: the older answer is dropped and never written over the newer.
-      void alertsWriter.current!(
-        (signal) => runInWorker({ kind: "screen", plan: doc, now: at }, signal),
-        (r) => (r.kind === "screen" ? syncAlerts(cloudId, r.alerts) : Promise.resolve(false)),
-      );
-    }
+    // Vigía's inbox follows the plan just saved, worked out in a worker so a large plan does not freeze the screen.
+    // If it cannot be written, the save status says so apart.
+    if (doc.commitments?.length || entry?.changes.some((c) => c.k === "commitment_removed")) writeAlerts(doc);
     if (pending.current) void flush(); else setStatus("saved");
-  }, [cloudId, actor]);
+  }, [cloudId, actor, writeAlerts]);
 
   useEffect(() => {
     if (readOnly || plan === lastSaved.current) return;
@@ -342,7 +347,8 @@ function Workspace({ initial, cloud, user, readOnly = false, startTab = "plan", 
   const vigia = useVigiaJob<VigiaScreen>(plan.commitments?.length || plan.input.tasks.length ? { kind: "screen", plan, now: watchNow } : null, [plan, watchNow]);
   const alerts = vigia.answer?.result.assessments.filter((a) => a.status === "at_risk" || a.status === "needs_update").length ?? 0;
   const leaves = plan.input.tasks.filter((x) => x.kind !== "summary").length;
-  const statusText = status === "saving" ? t("saving") : status === "error" ? t("saveError") : cloudId ? t("saved") : t("savedLocally");
+  const behind = status === "saved" && !!cloudId && alertsBehind;
+  const statusText = status === "saving" ? t("saving") : status === "error" ? t("saveError") : behind ? t("savedAlertsBehind") : cloudId ? t("saved") : t("savedLocally");
   const tabs: Array<{ id: Tab; label: string; count?: number }> = [
     { id: "plan", label: t("tabPlan") }, { id: "tracking", label: t("tabTracking") }, { id: "calendar", label: t("tabCalendar") }, { id: "team", label: t("tabTeam") }, { id: "time", label: t("tabTime") }, { id: "progress", label: t("tabProgress") }, { id: "conflicts", label: t("tabConflicts"), count: overloads.length }, { id: "vigia", label: t("tabVigia"), count: alerts }, { id: "settings", label: t("tabSettings") },
   ];
@@ -383,9 +389,10 @@ function Workspace({ initial, cloud, user, readOnly = false, startTab = "plan", 
         <button type="button" className="icon-btn" disabled={!store.canUndo} title={t("undo")} aria-label={t("undo")} onClick={store.undo}><Undo2 size={16} /></button>
         <button type="button" className="icon-btn" disabled={!store.canRedo} title={t("redo")} aria-label={t("redo")} onClick={store.redo}><Redo2 size={16} /></button>
         </div>
-        {readOnly ? <span className="badge"><Eye size={12} /> {t("sharedBanner")}</span> : <span className={`save ${status}`} role="status" title={statusText}>
+        {readOnly ? <span className="badge"><Eye size={12} /> {t("sharedBanner")}</span> : <span className={`save ${status}${behind ? " behind" : ""}`} role="status" title={statusText} data-alerts={alertsBehind ? "behind" : "ok"}>
           {statusText}
           {status === "error" && cloudId && <button type="button" className="link" onClick={() => void flush()}>{t("retry")}</button>}
+          {behind && <button type="button" className="link" onClick={() => writeAlerts(lastSaved.current)}>{t("retry")}</button>}
         </span>}
         {!user && <ThemeButton t={t} />}
         {!user && <LangToggle lang={lang} onLang={onLang} label={t("language")} />}

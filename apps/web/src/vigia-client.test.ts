@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { latestWins, sameJob } from "./vigia-client.ts";
+import { latestWins, nextAlertsBehind, sameJob } from "./vigia-client.ts";
 import { alertsFor, diffAlerts, type StoredAlert } from "./vigia-alerts.ts";
 import { CASE, reportSlip, vigiaCase } from "./vigia-case.ts";
 import { runJob, type VigiaJob, type VigiaResult } from "./vigia-work.ts";
@@ -92,5 +92,27 @@ describe("notices after two saves in a row", () => {
     expect(await r1).toBe("stale");
     expect(stopped).toBe(true);
     expect(await r2).toBe("failed");
+  });
+});
+
+describe("the save status tells notices apart", () => {
+  it("VC-06 a failed write of the last save marks the notices behind; an outdated answer does not clear it; the next success does", async () => {
+    const run = latestWins();
+    let behind = false;
+    const settle = async (p: Promise<"written" | "stale" | "failed">) => { behind = nextAlertsBehind(behind, await p); };
+    // The backend refuses the notices (syncAlerts answers false, which the app turns into a thrown error).
+    await settle(run(async () => "plan 1", async () => { throw new Error("alerts"); }));
+    expect(behind).toBe(true);
+    // An older answer arriving late is dropped and does not pretend the notices are fine.
+    const old = later<string>();
+    const p1 = run(() => old.promise, async () => undefined);
+    const p2 = run(async () => "plan 3", async () => { throw new Error("alerts"); });
+    old.resolve("plan 2");
+    await settle(p2);
+    await settle(p1);
+    expect(behind).toBe(true);
+    // The next save that writes them clears it.
+    await settle(run(async () => "plan 4", async () => undefined));
+    expect(behind).toBe(false);
   });
 });

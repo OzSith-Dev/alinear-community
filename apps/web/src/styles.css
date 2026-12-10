@@ -420,7 +420,7 @@ table.plans td.w.wide { min-width: 240px; }
   .top { flex-wrap: wrap; row-gap: 6px; height: auto; padding-top: 6px; padding-bottom: 6px; }
   .top .tabs { order: 10; width: 100%; overflow-x: auto; flex-wrap: nowrap; scrollbar-width: none; }
   .top .tabs button { white-space: nowrap; flex: none; }
-  .top .account, .top .save:not(.error):not(.conflict) { display: none; }
+  .top .account, .top .save:not(.error):not(.conflict):not(.behind) { display: none; }
   .project-bar, .toolbar { flex-wrap: wrap; row-gap: 6px; }
   .project-bar .spacer, .toolbar .spacer { display: none; }
   .page { padding: 12px; }
@@ -563,6 +563,8 @@ table.plans tbody tr { transition: background .1s; }
 .top .save::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); opacity: .85; }
 .top .save.error::before, .top .save.conflict::before { background: var(--bad); }
 .top .save.saving::before, .top .save.pending::before { background: var(--amber); }
+.top .save.behind { color: var(--warn); white-space: normal; max-width: 300px; line-height: 1.25; }
+.top .save.behind::before { background: var(--amber); flex: none; }
 @media (max-width: 1560px) { .top .tabs button { padding: 6px 10px; } }
 @media (max-width: 1380px) and (min-width: 701px) { .top .tabs { mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent); padding-right: 20px; } }
 @media (max-width: 1280px) { .top .icon-btn.back { margin-right: -4px; } }
