@@ -16,7 +16,7 @@ describe("Vigía's inbox", () => {
     const [a, ...rest] = alertsFor(reportSlip(plan, ids), CASE.now);
     expect(rest).toEqual([]);
     expect(a).toMatchObject({ commitmentId: ids.commitmentA, status: "at_risk" });
-    expect(a!.detail).toMatchObject({ promised: CASE.promisedA, gapMinutes: 360, decideBy: "2027-01-13T11:00", firstViable: "2027-01-18T16:00", option: { from: "Ana Rojas", to: "Beto Díaz", minutes: 360 } });
+    expect(a!.detail).toMatchObject({ promised: CASE.promisedA, gapMinutes: 360, decideBy: CASE.now, failsAt: "2027-01-12T10:00", decideEstimate: "2027-01-13T11:00", firstViable: "2027-01-18T16:00", option: { from: "Ana Rojas", to: "Beto Díaz", minutes: 360 } });
   });
 
   it("VA-03 the same check run again writes nothing: no duplicates", () => {

@@ -312,7 +312,15 @@ test("Vigía compares adding a person with starting earlier with the same team, 
   if (await enter.isVisible().catch(() => false)) await enter.click();
   await page.locator(".top .tabs button", { hasText: "Vigía" }).click();
   const options = page.locator(".vg-gains .solution");
-  await expect(page.locator(".vg-gains h4")).toContainText("Customer portal · ends today on Fri 15 Jan, 16:00");
+  await expect(page.locator(".vg-gains .vg-options h4")).toContainText("Customer portal · ends today on Fri 15 Jan, 16:00");
+  // The build waits for a date the team chose: it is listed as a flexible wait, which is why it can be brought forward.
+  const kept = page.locator(".vg-starts tr", { hasText: "Build" });
+  await expect(kept.locator("select")).toHaveValue("flexible");
+  // Said to be a must (an access, an approval, a supplier), it is no longer offered; back to flexible, it is again.
+  await kept.locator("select").selectOption("must");
+  await expect(options).toHaveCount(1);
+  await expect(options.first()).toContainText("Add Beto Díaz");
+  await kept.locator("select").selectOption("flexible");
   await expect(options).toHaveCount(2);
   const again = options.nth(0), more = options.nth(1);
   await expect(again).toContainText("Same team: start «Build» earlier");
@@ -350,7 +358,19 @@ test("Vigía warns while there is still a way out, and approving it leaves the p
   await left.press("Enter");
   await expect(delivery).toContainText("You are still in time");
   await expect(delivery).toContainText("6 h do not fit");
-  await expect(delivery).toContainText("Decide before Wed 13 Jan, 11:00");
+  // The limit shown is the one that was checked, with the cause that closes it; Wednesday 11:00 is named an estimate.
+  const limit = delivery.locator(".vg-deadline");
+  await expect(limit).toHaveAttribute("data-verified-until", "2027-01-12T09:00");
+  await expect(limit).toHaveAttribute("data-fails-at", "2027-01-12T10:00");
+  await expect(limit).toContainText("Checked at 09:00: this way out works if you decide now.");
+  await expect(limit).toContainText("On Tue 12 Jan, 10:00 it no longer does");
+  await expect(limit).toContainText("Estimate, not a guarantee");
+  await expect(limit).toContainText("Wed 13 Jan, 11:00");
+  // Three dates, each named: promised, by the links alone, and the forecast that fits.
+  await expect(delivery.locator(".vg-three")).toContainText("Forecast that fits, changing nothingMon 18 Jan, 16:00");
+  // A delivery that does not fit gets its ways out, not a gain against an end that cannot be reached.
+  await expect(page.locator('.vg-holds [data-hold="at_risk"]')).toContainText("Customer portal");
+  await expect(page.locator(".vg-gains .solution")).toHaveCount(0);
   await expect(delivery.locator(".solution")).toHaveCount(4);
   await expect(page.locator(".top .tabs button", { hasText: "Vigía" }).locator(".count")).toHaveText("1");
   // Asking about a date saves nothing.

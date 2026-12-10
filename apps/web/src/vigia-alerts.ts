@@ -13,8 +13,15 @@ export interface AlertDetail {
   name: string;
   promised: string;
   gapMinutes: number;
-  /** Last moment the recommended option still works; null when there is none. */
+  /**
+   * Last block at which the recommended option was checked to work with the plan as recorded; null when there is
+   * none. Checked, not estimated: see `DecisionWindow`.
+   */
   decideBy: string | null;
+  /** First block at which it was checked not to work any more; null when it held at every block checked. */
+  failsAt?: string | null;
+  /** An estimate, not a guarantee: until when it would work if the rest of the work goes on as planned and is recorded. */
+  decideEstimate?: string | null;
   firstViable: string | null;
   /** The recommended option, in names: hand `task` over from one person to another. */
   option: { task: string; from: string; to: string; minutes: number; /** The person is added to the task instead of taking it whole. */ share?: boolean } | null;
@@ -48,7 +55,7 @@ export function alertsFor(plan: Plan, now: string): AlertDraft[] {
       // The hours of the gap are left out on purpose: they drift as the clock moves, and drift is not news.
       const fingerprint = [status, c.promised, first ? (first.kind === "share" ? `${first.parts.map((x) => x.taskId).join("+")}+${first.toId}` : `${first.taskId}>${first.toId}`) : "-"].join("|").slice(0, 300);
       out.push({ commitmentId: c.id, status, fingerprint,
-        detail: { name, promised: c.promised, gapMinutes: a.gapMinutes, decideBy: first ? first.decideBy : null, firstViable: a.firstViable, option, tasks: [], at: now } });
+        detail: { name, promised: c.promised, gapMinutes: a.gapMinutes, decideBy: first ? first.decideBy : null, failsAt: first?.window?.failsAt ?? null, decideEstimate: first ? first.decideByOnPlan : null, firstViable: a.firstViable, option, tasks: [], at: now } });
     }
   }
   return out;

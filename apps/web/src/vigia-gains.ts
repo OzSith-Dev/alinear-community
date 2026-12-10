@@ -7,7 +7,9 @@
  *   first person's row of work and joins the other's; links typed or drawn by hand stay as they are.
  * - "reorder": the same team, with work that was waiting for a date (not for another task) started earlier, next to
  *   or ahead of other work. Links between tasks are never removed or loosened: the only wait a suggestion lifts is a
- *   start date kept on the task itself, and only for work nobody has begun.
+ *   start date kept on the task itself, only when that start was said to be a wait that can be lifted (never a
+ *   "not before" that stands for an access, an approval or a supplier, nor a date whose origin nobody knows), and
+ *   only for work nobody has begun.
  *
  * Pure, on copies: nothing changes until the lead applies one. A suggestion is kept only when the end of the project
  * the engine works out is earlier, nobody is asked on any day for more than they already were (person by person and
@@ -16,8 +18,8 @@
  */
 
 import { addDays, type ScheduleResult } from "@alinear/scheduling";
-import { addToTask, rebalance, resequence, workingMinutes, type Plan } from "./model.ts";
-import { assessAll, forecast, protectedIntact, scopeLeaves, type Forecast } from "./vigia.ts";
+import { addToTask, markStart, rebalance, resequence, startKind, workingMinutes, type Plan, type StartKind } from "./model.ts";
+import { assessAll, forecast, missingOf, protectedIntact, scopeLeaves, type Assessment, type Forecast, type Missing } from "./vigia.ts";
 
 /** A promised delivery whose work would end at another moment. Protected ones never appear: they are left as they are. */
 export interface GainImpact { commitmentId: string; from: string | null; to: string | null }
@@ -43,6 +45,18 @@ export type Gain =
   | (GainBase & { kind: "add"; taskId: string; resourceId: string })
   | (GainBase & { kind: "parallel"; taskId: string; fromId: string; toId: string; start: { from: string; to: string } })
   | (GainBase & { kind: "reorder"; moves: GainMove[] });
+
+/**
+ * Why a project gets no suggestion to end sooner. A suggestion compares against where the project ends today; when
+ * that end cannot be trusted, an earlier one would be a gain over a date that was never going to happen.
+ *  - "at_risk": a delivery promised in it does not fit: the ways to rescue it come first.
+ *  - "needs_update": hours left unknown, or work with nobody on it.
+ *  - "overloaded": somebody on it is asked for more than their day, so the end worked out from the links is not real.
+ */
+export interface GainHold { projectId: string; reason: "at_risk" | "needs_update" | "overloaded"; commitmentIds: string[]; missing: Missing[]; resourceIds: string[] }
+
+/** A start kept on a task that is still ahead: what holds it, and whether a suggestion may lift it. */
+export interface KeptStart { taskId: string; projectId: string; start: string; kind: StartKind | "unknown" }
 
 /** How many trial plans are scheduled at most for each kind; big plans get suggestions for their largest tasks first. */
 const MAX_TRIALS = 60;
@@ -88,10 +102,45 @@ function handOver(plan: Plan, taskId: string, fromId: string, toId: string): boo
 
 const key = (g: Gain): string => (g.kind === "add" ? `add|${g.taskId}|${g.resourceId}` : g.kind === "parallel" ? `parallel|${g.taskId}|${g.fromId}|${g.toId}` : `reorder|${g.moves.map((m) => `${m.taskId}>${m.to}`).join()}`);
 
-/** Every suggestion for each project still open at `now`, the recommended one of each project first. */
+/**
+ * The projects that get no suggestion at `now`, and why. `assessed` may be given when the commitments were already
+ * assessed at that clock.
+ */
+export function gainHolds(plan: Plan, now: string, fc: Forecast = forecast(plan, now), assessed: Assessment[] = assessAll(plan, now)): GainHold[] {
+  const out: GainHold[] = [];
+  const projectOf = new Map(plan.input.tasks.map((t) => [t.id, t.projectId] as const));
+  const over = new Set<string>();
+  for (const c of fc.result.conflicts) if (c.code === "demand_overflow") over.add(c.resourceId);
+  for (const p of plan.input.projects) {
+    const open = fc.input.tasks.filter((t) => t.projectId === p.id && t.kind === "task" && (fc.remaining.has(t.id) || fc.stale.has(t.id))).map((t) => t.id);
+    if (!open.length) continue;
+    const mine = (plan.commitments ?? []).filter((c) => scopeLeaves(plan, c.taskId).some((id) => projectOf.get(id) === p.id));
+    const status = (id: string) => assessed.find((a) => a.commitmentId === id)?.status;
+    const missing = missingOf(plan, fc, plan.input.tasks.filter((t) => t.projectId === p.id && t.kind === "task").map((t) => t.id));
+    const risky = mine.filter((c) => status(c.id) === "at_risk").map((c) => c.id);
+    const people = [...new Set(plan.input.assignments.filter((a) => open.includes(a.taskId)).map((a) => a.resourceId))].filter((id) => over.has(id));
+    if (missing.length) out.push({ projectId: p.id, reason: "needs_update", commitmentIds: mine.filter((c) => status(c.id) === "needs_update").map((c) => c.id), missing, resourceIds: [] });
+    else if (risky.length) out.push({ projectId: p.id, reason: "at_risk", commitmentIds: risky, missing: [], resourceIds: [] });
+    else if (people.length) out.push({ projectId: p.id, reason: "overloaded", commitmentIds: [], missing: [], resourceIds: people });
+  }
+  return out;
+}
+
+/** The starts kept on tasks not begun that are still ahead at `now`, project by project: what a reorder may or may not lift. */
+export function keptStarts(plan: Plan, now: string): KeptStart[] {
+  return plan.input.tasks
+    .filter((t) => t.kind === "task" && !!t.startNoEarlierThan && t.startNoEarlierThan > now && !t.actualStart && (t.percentComplete ?? 0) === 0 && !(plan.timeLog ?? []).some((e) => e.taskId === t.id))
+    .map((t) => ({ taskId: t.id, projectId: t.projectId, start: t.startNoEarlierThan!, kind: startKind(plan, t.id) ?? "unknown" }));
+}
+
+/**
+ * Every suggestion for each project still open at `now`, the recommended one of each project first. Projects whose
+ * end today cannot be trusted get none: see `gainHolds`.
+ */
 export function gains(plan: Plan, now: string): Gain[] {
   const fc = forecast(plan, now);
   const base = overload(fc.result);
+  const held = new Set(gainHolds(plan, now, fc).map((h) => h.projectId));
   const profileOf = new Map(plan.input.resources.map((r) => [r.id, r.profile] as const));
   const commitments = plan.commitments ?? [];
   const protectedIds = commitments.filter((c) => c.protected).map((c) => c.id);
@@ -114,6 +163,7 @@ export function gains(plan: Plan, now: string): Gain[] {
   const out: Gain[] = [];
   let trials = 0;
   for (const p of plan.input.projects) {
+    if (held.has(p.id)) continue;
     const ids = fc.input.tasks.filter((t) => t.projectId === p.id).map((t) => t.id);
     const from = projectEnd(fc.result, ids);
     if (!from || from <= now) continue;
@@ -195,9 +245,10 @@ function reorder(plan: Plan, now: string, fc: Forecast, base: Map<string, number
     const t = plan.input.tasks.find((x) => x.id === taskId);
     return !t || (t.percentComplete ?? 0) > 0 || !!t.actualStart || (plan.timeLog ?? []).some((e) => e.taskId === taskId);
   };
-  // Waiting for a date: the start kept on the task is what holds it, and it is still ahead.
+  // Waiting for a date: the start kept on the task is what holds it, it is still ahead, and somebody said it is a
+  // wait that can be lifted. A start that is a must, or whose origin nobody knows, stays where it is.
   const waiting = plan.input.tasks
-    .filter((t) => t.projectId === projectId && t.kind === "task" && fc.remaining.has(t.id) && !!t.startNoEarlierThan && t.startNoEarlierThan > now && !begun(t.id) && !!fc.result.tasks[t.id]?.start)
+    .filter((t) => t.projectId === projectId && t.kind === "task" && fc.remaining.has(t.id) && !!t.startNoEarlierThan && t.startNoEarlierThan > now && startKind(plan, t.id) === "flexible" && !begun(t.id) && !!fc.result.tasks[t.id]?.start)
     .sort((a, b) => a.startNoEarlierThan!.localeCompare(b.startNoEarlierThan!));
   if (!waiting.length) return null;
 
@@ -254,6 +305,6 @@ export function applyGain(plan: Plan, gain: Gain, now: string): boolean {
   if (!fresh) return false;
   if (fresh.kind === "add") return addToTask(plan, fresh.taskId, fresh.resourceId);
   if (fresh.kind === "parallel") return handOver(plan, fresh.taskId, fresh.fromId, fresh.toId);
-  for (const m of fresh.moves) { const t = plan.input.tasks.find((x) => x.id === m.taskId); if (t) t.startNoEarlierThan = m.to; }
+  for (const m of fresh.moves) { const t = plan.input.tasks.find((x) => x.id === m.taskId); if (t) { t.startNoEarlierThan = m.to; markStart(plan, t.id, "flexible"); } }
   return true;
 }

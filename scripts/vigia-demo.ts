@@ -12,7 +12,7 @@ const show = (title: string, a: Assessment) => {
   console.log(`  fin según los enlaces: ${a.linkedFinish} · primera fecha viable sin cambios: ${a.firstViable}`);
   for (const o of a.options) {
     console.log(o.kind === "reassign"
-      ? `  opción: pasar «${name(o.taskId)}» (${h(o.minutes)}) de ${name(o.fromId)} a ${name(o.toId)} · decidir antes de ${o.decideBy} · termina ${o.finish}`
+      ? `  opción: pasar «${name(o.taskId)}» (${h(o.minutes)}) de ${name(o.fromId)} a ${name(o.toId)} · comprobada hasta ${o.decideBy} · estimada hasta ${o.decideByOnPlan} · termina ${o.finish}`
       : `  opción: aceptar ${o.finish} (no cumple la fecha prometida)`);
   }
   if (a.status === "at_risk" && !a.canKeepPromise) console.log("  ninguna opción cumple la fecha con las reglas");

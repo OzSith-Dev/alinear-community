@@ -36,7 +36,9 @@ export function gainsCase(lang: "en" | "es" = "es"): { plan: Plan; ids: GainsCas
   const id = (name: string): string => plan.input.tasks.find((t) => t.name === name)!.id;
   const ids: GainsCaseIds = { ana, beto, carla, a, b, model: id(n.model), build: id(n.build), inventory: id(n.inventory), commitmentA: "c1", commitmentB: "c2" };
   // The build waits for a date, not for another task: nothing links it to the data model.
+  // It is a wait the team chose, not an access or an approval: it can be lifted.
   plan.input.tasks.find((t) => t.id === ids.build)!.startNoEarlierThan = GAINS_CASE.buildWaitsFor;
+  plan.startKinds = { [ids.build]: "flexible" };
   plan.commitments = [
     { id: ids.commitmentA, name: n.build, taskId: ids.build, promised: GAINS_CASE.promisedA, protected: false },
     { id: ids.commitmentB, name: n.inventory, taskId: ids.inventory, promised: GAINS_CASE.promisedB, protected: true },

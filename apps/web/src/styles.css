@@ -706,7 +706,22 @@ div.plan-cell { cursor: default; }
 .vg-card.ask .vg-kicker { color: var(--slate); }
 .vg-card header .small svg, .vg-kept svg, .vg-line svg, .vg-deadline svg, .solution strong svg { vertical-align: -2px; }
 .vg-deadline { margin: 0; padding: 8px 12px; border-radius: var(--r-m); background: var(--amber-soft); color: var(--amber); font-weight: 700; }
+.vg-deadline p { margin: 0; }
+.vg-deadline p + p { margin-top: 4px; font-weight: 500; }
+.vg-deadline .muted { opacity: .8; }
 .vg-line { margin: 0; font-weight: 600; }
+.vg-missing p { margin: 0; }
+.vg-missing ul, .vg-holds { margin: 4px 0 0; padding-left: 20px; font-weight: 500; }
+.vg-holds { list-style: none; padding-left: 0; display: flex; flex-direction: column; gap: 4px; color: var(--amber); }
+.vg-holds svg { vertical-align: -2px; }
+.vg-three { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 0; }
+.vg-three div { display: flex; gap: 6px; }
+.vg-three dt { color: var(--muted, inherit); opacity: .8; }
+.vg-three dd { margin: 0; font-weight: 600; }
+.vg-three .bad dd { color: var(--bad); }
+.vg-starts { margin-top: 14px; }
+.vg-starts h4 { margin: 0 0 4px; }
+.vg-starts h4 svg { vertical-align: -2px; }
 .vg-line.ok, .vg-people b.ok { color: var(--green); }
 .vg-line.bad, .vg-people b.bad, .vigia .small.bad { color: var(--bad); }
 .vg-line.warn { color: var(--amber); }

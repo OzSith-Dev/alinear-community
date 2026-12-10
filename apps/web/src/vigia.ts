@@ -23,7 +23,7 @@ import {
   addDays, calendarIntervalsOn, intersectIntervals, resourceIntervalsOn, schedule, splitLocalDateTime, makeLocalDateTime,
   type ScheduleInput, type ScheduleResult, type Task, type TimeInterval,
 } from "@alinear/scheduling";
-import { TENANT, calendarOf, rebalance, resequence, type Commitment, type Plan } from "./model.ts";
+import { TENANT, calendarOf, markStart, rebalance, resequence, startKind, type Commitment, type Plan } from "./model.ts";
 
 // ------------------------------------------------------------------ what is left to do
 
@@ -234,20 +234,64 @@ export interface PersonLoad { resourceId: string; needMinutes: number; freeMinut
 export type Option =
   /** Keep the plan as it is and tell the client the first date that works. */
   | { kind: "accept_date"; finish: string; keepsPromise: false }
-  /** Hand one task over to a person who can do it and has the time. `decideBy` is the last moment it still works. */
-  | { kind: "reassign"; taskId: string; fromId: string; toId: string; minutes: number; started: boolean; decideBy: string; finish: string; keepsPromise: true }
+  /**
+   * Hand one task over to a person who can do it and has the time. `decideBy` is the last block at which this very
+   * option was checked to keep the date with the plan as it is recorded now (see `window`). `decideByOnPlan` is an
+   * estimate, not a guarantee: the last moment the taker still has the hours, if the rest of the work goes on as
+   * planned and is recorded.
+   */
+  | { kind: "reassign"; taskId: string; fromId: string; toId: string; minutes: number; started: boolean; decideBy: string; decideByOnPlan: string; window: DecisionWindow | null; finish: string; keepsPromise: true }
   /**
    * Add a person who can do the work, to take `minutes` of what is left from the one who is short: whole tasks
    * (`all`) and, where needed, part of one. It may keep the promised date or only bring the end closer (`finish`),
    * when the helper has less time than the gap.
    */
-  | { kind: "share"; fromId: string; toId: string; parts: SharePart[]; minutes: number; started: boolean; decideBy: string; finish: string; keepsPromise: boolean }
+  | { kind: "share"; fromId: string; toId: string; parts: SharePart[]; minutes: number; started: boolean; decideBy: string; decideByOnPlan: string; window: DecisionWindow | null; finish: string; keepsPromise: boolean }
   /**
    * Plan again around the person who is short: their tasks go one after another (protected commitments first, then by
    * promised date), everything that waits for them follows, and the promised dates that no longer hold move to
    * where the work really ends. A protected commitment of someone else's card keeps its date.
    */
   | { kind: "replan"; resourceId: string; moves: ReplanMove[]; shifts: ReplanShift[]; projects: ReplanProject[]; finish: string; keepsPromise: boolean };
+
+/** Why an option stops keeping the date at the first block where it no longer does. */
+export type WindowClose =
+  /** The clock moved and nothing was recorded: the person who is short has fewer free hours, and the gap outgrew the option. */
+  | "no_progress"
+  /** The person who would take the work no longer has the hours before the date. */
+  | "taker_time"
+  /** The links, or a protected commitment, no longer allow it. */
+  | "links"
+  | "other";
+
+/**
+ * Until when an option was checked to work. Each block is a full assessment of the plan exactly as it is recorded
+ * (same hours left, same people, same dates) with only the clock moved: no progress is assumed in between.
+ */
+export interface DecisionWindow {
+  /** Minutes between the blocks checked. */
+  stepMinutes: number;
+  /** Last block at which the very same option still kept the promised date. */
+  verifiedUntil: string;
+  /** First block at which it no longer did; null when it held at every block checked up to the promised date. */
+  failsAt: string | null;
+  closedBy: WindowClose | null;
+  /** True when the check stopped at its budget of blocks while the option still held: it works at least until `verifiedUntil`. */
+  atLeast: boolean;
+  /** Blocks assessed, the one of `now` included. */
+  blocks: number;
+}
+
+/** What a commitment is missing before anything reliable can be said about it. */
+export interface Missing {
+  taskId: string;
+  /** "estimate": hours left unknown. "owner": hours left and nobody to do them. "unplaced": the engine could not place it. */
+  kind: "estimate" | "owner" | "unplaced";
+  /** Who the answer depends on: the people on the task (empty when it has no owner). */
+  resourceIds: string[];
+  /** Since when: the last day hours were logged on it, or the day of its last estimate; null when neither exists. */
+  since: string | null;
+}
 
 export interface SharePart { taskId: string; minutes: number; all: boolean }
 /** A task that starts later once a person's work is put in a row. */
@@ -259,7 +303,7 @@ export interface ReplanProject { projectId: string; from: string | null; to: str
 
 export type Assessment =
   | { status: "done"; commitmentId: string }
-  | { status: "needs_update"; commitmentId: string; taskIds: string[] }
+  | { status: "needs_update"; commitmentId: string; taskIds: string[]; missing: Missing[] }
   | {
       status: "on_track" | "at_risk";
       commitmentId: string;
@@ -406,7 +450,8 @@ export function applyOption(plan: Plan, commitmentId: string, option: Option): P
     const c = next.commitments?.find((x) => x.id === commitmentId);
     if (c) c.promised = option.finish;
   } else if (option.kind === "replan") {
-    for (const m of option.moves) { const t = next.input.tasks.find((x) => x.id === m.taskId); if (t) t.startNoEarlierThan = m.to; }
+    // A start Vigía puts on a task to line work up is a wait that can be lifted again; a start that was a must stays one.
+    for (const m of option.moves) { const t = next.input.tasks.find((x) => x.id === m.taskId); if (t) { t.startNoEarlierThan = m.to; if (startKind(next, t.id) !== "must") markStart(next, t.id, "flexible"); } }
     for (const s of option.shifts) { const c = next.commitments?.find((x) => x.id === s.commitmentId); if (c) c.promised = s.to; }
   } else if (option.kind === "reassign") {
     for (const a of next.input.assignments) if (a.taskId === option.taskId && a.resourceId === option.fromId) a.resourceId = option.toId;
@@ -436,16 +481,95 @@ export function applyOption(plan: Plan, commitmentId: string, option: Option): P
 }
 
 /**
+ * What stops a reliable answer for a set of tasks: hours left that nobody can tell, hours left with nobody to do
+ * them, or work the engine could not place. With any of these, "on time" would be a guess.
+ */
+export function missingOf(plan: Plan, fc: Forecast, leaves: string[]): Missing[] {
+  const out: Missing[] = [];
+  for (const id of leaves) {
+    const on = plan.input.assignments.filter((a) => a.taskId === id).map((a) => a.resourceId);
+    const logged = (plan.timeLog ?? []).filter((e) => e.taskId === id).reduce<string | null>((m, e) => (m === null || e.date > m ? e.date : m), null);
+    const since = logged ?? plan.remaining?.[id]?.asOf ?? null;
+    if (fc.stale.has(id)) { out.push({ taskId: id, kind: "estimate", resourceIds: on, since }); continue; }
+    if (!fc.remaining.has(id)) continue;
+    const shared = on.reduce((n, r) => n + (fc.shares.get(`${id}|${r}`) ?? 0), 0);
+    if (shared <= 0) out.push({ taskId: id, kind: "owner", resourceIds: [], since });
+    else if (!fc.result.tasks[id]?.finish) out.push({ taskId: id, kind: "unplaced", resourceIds: on, since });
+  }
+  return out;
+}
+
+/** Minutes between the blocks at which an option is checked again, and how many blocks are checked at most. */
+export const WINDOW_STEP = 60;
+export const WINDOW_BLOCKS = 24;
+
+/**
+ * The instants at which options are checked again after `now`: every whole hour in which somebody of the plan is
+ * at work, up to `until`. Hours when nobody works change nothing and are skipped.
+ */
+export function decisionBlocks(plan: Plan, now: string, until: string, max = WINDOW_BLOCKS): { blocks: string[]; complete: boolean } {
+  const blocks: string[] = [];
+  const start = splitLocalDateTime(now);
+  const absences = new Map<string, ScheduleInput["absences"]>();
+  for (const r of plan.input.resources) absences.set(r.id, plan.input.absences.filter((x) => x.resourceId === r.id));
+  for (let date = start.date, i = 0; i < 62; date = addDays(date, 1), i++) {
+    const day = plan.input.resources.map((r) => resourceIntervalsOn(calendarOf(plan, r.id), absences.get(r.id)!, date));
+    for (let m = 0; m < 1440; m += WINDOW_STEP) {
+      const at = makeLocalDateTime(date, m);
+      if (at <= now) continue;
+      if (at > until) return { blocks, complete: true };
+      if (!day.some((ivs) => ivs.some((iv) => iv.start <= m && m < iv.end))) continue;
+      if (blocks.length >= max) return { blocks, complete: false };
+      blocks.push(at);
+    }
+  }
+  return { blocks, complete: false };
+}
+
+/**
+ * Checks, block by block, until when each option that keeps the date is still offered with the plan as recorded.
+ * It stops at the first block where an option is gone: a later block where it would work again is never announced.
+ */
+function verifyWindows(plan: Plan, commitment: Commitment, now: string, options: Option[]): void {
+  type Timed = Extract<Option, { kind: "reassign" | "share" }>;
+  const pending = options.filter((o): o is Timed => (o.kind === "reassign" || o.kind === "share") && o.keepsPromise);
+  for (const o of pending) o.window = { stepMinutes: WINDOW_STEP, verifiedUntil: now, failsAt: null, closedBy: null, atLeast: false, blocks: 1 };
+  if (!pending.length) return;
+  const { blocks, complete } = decisionBlocks(plan, now, commitment.promised);
+  let open = [...pending];
+  for (const at of blocks) {
+    if (!open.length) break;
+    const a = assess(plan, commitment, at, false);
+    const still: Timed[] = [];
+    for (const o of open) {
+      const w = o.window!;
+      w.blocks++;
+      // The very same option: same work, same people, same hours. A bigger hand-over under the same name is another option.
+      const same = sameOption(a, o);
+      if (same && (same.kind === "reassign" || same.kind === "share") && same.minutes === o.minutes) { w.verifiedUntil = at; still.push(o); continue; }
+      w.failsAt = at;
+      if (a.status !== "at_risk") w.closedBy = "other";
+      else if (a.gapMinutes > o.minutes) w.closedBy = "no_progress";
+      else if (at > o.decideByOnPlan) w.closedBy = "taker_time";
+      else w.closedBy = "links";
+    }
+    open = still;
+  }
+  for (const o of open) o.window!.atLeast = !complete;
+  for (const o of pending) o.decideBy = o.window!.verifiedUntil;
+}
+
+/**
  * Assesses one commitment at `now` (local date-time of the plan). The commitment does not have to be saved in the
  * plan, which is how "can I promise this date?" is answered without touching anything.
  */
-export function assess(plan: Plan, commitment: Commitment, now: string): Assessment {
+export function assess(plan: Plan, commitment: Commitment, now: string, windows = true): Assessment {
   const commitmentId = commitment.id;
   const fc = forecast(plan, now);
   const leaves = scopeLeaves(plan, commitment.taskId);
   const openLeaves = leaves.filter((id) => fc.remaining.has(id));
-  const staleIds = leaves.filter((id) => fc.stale.has(id));
-  if (staleIds.length) return { status: "needs_update", commitmentId, taskIds: staleIds };
+  const missing = missingOf(plan, fc, leaves);
+  if (missing.length) return { status: "needs_update", commitmentId, taskIds: missing.map((m) => m.taskId), missing };
   const target = plan.input.tasks.find((t) => t.id === commitment.taskId);
   if (!openLeaves.length && !(target?.kind === "milestone" && (target.percentComplete ?? 0) < 100)) return { status: "done", commitmentId };
 
@@ -484,16 +608,16 @@ export function assess(plan: Plan, commitment: Commitment, now: string): Assessm
           const after = loads(plan, fc, openLeaves, free, now, promised, moved);
           if ([...after.values()].some((x) => x.gapMinutes > 0)) continue;
           const taker = after.get(c.id)!;
-          const decideBy = latestStart(free, c.id, now, promised, taker.needMinutes);
-          if (decideBy === null) continue;
+          const decideByOnPlan = latestStart(free, c.id, now, promised, taker.needMinutes);
+          if (decideByOnPlan === null) continue;
           // The engine has the last word on the links: on a copy with the task handed over, it must be able to
           // start by then, the commitment must end in time, and every protected commitment must read the same.
-          const option: Option = { kind: "reassign", ...moved, minutes, started: (plan.input.tasks.find((t) => t.id === taskId)?.percentComplete ?? 0) > 0 || (plan.timeLog ?? []).some((e) => e.taskId === taskId), decideBy, finish: promised, keepsPromise: true };
+          const option: Option = { kind: "reassign", ...moved, minutes, started: (plan.input.tasks.find((t) => t.id === taskId)?.percentComplete ?? 0) > 0 || (plan.timeLog ?? []).some((e) => e.taskId === taskId), decideBy: now, decideByOnPlan, window: null, finish: promised, keepsPromise: true };
           const trial = applyOption(plan, commitmentId, option);
           const tf = forecast(trial, now);
           const canStart = tf.result.tasks[taskId]?.start ?? null;
           const linked = tf.result.tasks[commitment.taskId]?.finish ?? null;
-          if (canStart === null || canStart > decideBy || (linked !== null && linked > promised)) continue;
+          if (canStart === null || canStart > decideByOnPlan || (linked !== null && linked > promised)) continue;
           if (!protectedIntact(plan, trial, now, commitmentId)) continue;
           const ends = [...after.values()].map((x) => earliestFinish(free, x.resourceId, now, x.needMinutes));
           option.finish = later(ends.reduce(later, null), linked) ?? promised;
@@ -532,15 +656,15 @@ export function assess(plan: Plan, commitment: Commitment, now: string): Assessm
         }
         if (!parts.length || (parts.length === 1 && parts[0]!.all && handed.has(`${parts[0]!.taskId}|${c.id}`))) continue;
         const minutes = parts.reduce((n, x) => n + x.minutes, 0);
-        const decideBy = latestStart(free, c.id, now, promised, own + minutes);
-        if (decideBy === null) continue;
-        const option: Option = { kind: "share", fromId: p.resourceId, toId: c.id, parts, minutes, started: parts.some((x) => touched(x.taskId)), decideBy, finish: promised, keepsPromise: minutes === gapMinutes };
+        const decideByOnPlan = latestStart(free, c.id, now, promised, own + minutes);
+        if (decideByOnPlan === null) continue;
+        const option: Option = { kind: "share", fromId: p.resourceId, toId: c.id, parts, minutes, started: parts.some((x) => touched(x.taskId)), decideBy: now, decideByOnPlan, window: null, finish: promised, keepsPromise: minutes === gapMinutes };
         const trial = applyOption(plan, commitmentId, option);
         const tf = forecast(trial, now);
         // The helper must be able to start on something by then; the engine and the protected commitments have the last word.
         const canStart = parts.map((x) => tf.result.tasks[x.taskId]?.start ?? null).filter((x): x is string => x !== null).sort()[0] ?? null;
         const linked = tf.result.tasks[commitment.taskId]?.finish ?? null;
-        if (canStart === null || canStart > decideBy || !protectedIntact(plan, trial, now, commitmentId)) continue;
+        if (canStart === null || canStart > decideByOnPlan || !protectedIntact(plan, trial, now, commitmentId)) continue;
         const ends = people.map((x) => earliestFinish(free, x.resourceId, now, x.needMinutes + (x.resourceId === p.resourceId ? -minutes : x.resourceId === c.id ? minutes : 0)));
         if (!needOf.has(c.id)) ends.push(earliestFinish(free, c.id, now, minutes));
         if (ends.includes(null)) continue;
@@ -553,12 +677,13 @@ export function assess(plan: Plan, commitment: Commitment, now: string): Assessm
     }
   }
   // Untouched tasks first (nothing to hand over mid-way), then the option that leaves the most time to decide.
-  options.sort((a, b) => ((a.kind === "reassign" || a.kind === "share") && (b.kind === "reassign" || b.kind === "share") ? Number(a.started) - Number(b.started) || b.decideBy.localeCompare(a.decideBy) || a.minutes - b.minutes : 0));
+  options.sort((a, b) => ((a.kind === "reassign" || a.kind === "share") && (b.kind === "reassign" || b.kind === "share") ? Number(a.started) - Number(b.started) || b.decideByOnPlan.localeCompare(a.decideByOnPlan) || a.minutes - b.minutes : 0));
   // Planning again around whoever is short: it keeps the date only when the work pushed back was not promised.
   const short = people.find((x) => x.gapMinutes > 0);
   const again = short ? replan(plan, fc, short.resourceId, commitment, now) : null;
   if (again?.keepsPromise) options.push(again);
   const canKeepPromise = options.length > 0;
+  if (windows) verifyWindows(plan, commitment, now, options);
   if (closer) options.push(closer);
   if (again && !again.keepsPromise) options.push(again);
   if (firstViable !== null) options.push({ kind: "accept_date", finish: firstViable, keepsPromise: false });
@@ -592,22 +717,48 @@ export function sameOption(a: Assessment, option: Option): Option | null {
     : o.kind === "accept_date" && option.kind === "accept_date" && o.finish === option.finish)) ?? null;
 }
 
+/** How far an end may drift between showing an option and approving it before it has to be looked at again. */
+const DRIFT_MINUTES = 60;
+
+/**
+ * True when what would be applied now differs in substance from what the lead saw: other hours handed over, an end
+ * more than an hour away, the promised date no longer kept, or other tasks and dates moved.
+ */
+export function changedMaterially(seen: Option, fresh: Option): boolean {
+  if (seen.kind !== fresh.kind || seen.keepsPromise !== fresh.keepsPromise) return true;
+  const apart = Math.abs(Date.parse(`${seen.finish}:00Z`) - Date.parse(`${fresh.finish}:00Z`)) / 60_000;
+  if (apart > DRIFT_MINUTES) return true;
+  if ((seen.kind === "reassign" || seen.kind === "share") && (fresh.kind === "reassign" || fresh.kind === "share")) return seen.minutes !== fresh.minutes;
+  return false;
+}
+
+export type Approval = "applied" | "gone" | "changed";
+
 /**
  * Approves an option on the plan given (a draft the caller owns): the commitment is assessed again on that very plan
- * and the option is applied only if it is still offered. Returns false, leaving the plan untouched, when it is not.
+ * at the clock given, and the option is applied only if it is still offered and is in substance what was seen.
+ * "gone": no longer offered. "changed": still offered under the same name, but with other hours or another end, so
+ * the lead has to look at it again. In both cases the plan is left untouched.
  */
-export function approveOption(plan: Plan, commitmentId: string, option: Option, now: string): boolean {
+export function approve(plan: Plan, commitmentId: string, option: Option, now: string): Approval {
   const c = plan.commitments?.find((x) => x.id === commitmentId);
-  if (!c) return false;
-  const fresh = sameOption(assess(plan, c, now), option);
-  if (!fresh) return false;
+  if (!c) return "gone";
+  const fresh = sameOption(assess(plan, c, now, false), option);
+  if (!fresh) return "gone";
+  if (changedMaterially(option, fresh)) return "changed";
   const next = applyOption(plan, commitmentId, fresh);
   plan.input.assignments = next.input.assignments;
   plan.input.dependencies = next.input.dependencies;
   if (next.queue) plan.queue = next.queue;
   if (next.keptSplit) plan.keptSplit = next.keptSplit;
+  if (next.startKinds) plan.startKinds = next.startKinds;
   plan.input.tasks = next.input.tasks;
   plan.seq = next.seq;
   if (next.commitments) plan.commitments = next.commitments;
-  return true;
+  return "applied";
+}
+
+/** `approve` as a yes or no. */
+export function approveOption(plan: Plan, commitmentId: string, option: Option, now: string): boolean {
+  return approve(plan, commitmentId, option, now) === "applied";
 }
