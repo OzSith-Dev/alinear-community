@@ -4,9 +4,9 @@
  * having room for work that could only begin on Thursday afternoon. Fixed clock, invented data.
  */
 import { describe, expect, it } from "vitest";
-import { addDependency, addPerson, addProfile, addProject, emptyPlan, setProfile, setStart, startKind, type Plan } from "./model.ts";
+import { addDependency, addPerson, addProfile, addProject, emptyPlan, setProfile, setSchedule, setStart, startKind, type Plan, type Range } from "./model.ts";
 import { fill } from "./sample.ts";
-import { applyOption, assess, forecast, protectedIntact, type Assessment } from "./vigia.ts";
+import { applyOption, assess, forecast, protectedIntact, type Assessment, type Option } from "./vigia.ts";
 import { gainHolds, gains } from "./vigia-gains.ts";
 import { CASE, reportSlip, vigiaCase } from "./vigia-case.ts";
 
@@ -118,10 +118,12 @@ describe("hours before the work can start do not count for it", () => {
     const a = open(assess(plan, plan.commitments[0]!, NOW));
     // The engine never levels: it ends «Ajustes» on Thursday 12:00, on top of the shift.
     expect(a.linkedFinish! <= PROMISED).toBe(true);
-    // Before Wednesday 12:00 Ana has 11 h free that cannot go to «Ajustes»; after it, the shift leaves her 3 h.
+    // Before Wednesday 12:00 Ana has 11 h free that cannot go to «Ajustes»; after it the shift takes every hour up to
+    // Thursday 18:00 (Wednesday 12:00–13:00 and 14:00–18:00, all of Thursday), where the engine lays it out.
     expect(a.status).toBe("at_risk");
-    expect(a.gapMinutes).toBe(5 * H);
-    expect(a.firstViable).toBe("2027-01-15T15:00");
+    expect(a.gapMinutes).toBe(8 * H);
+    // 8 h from Friday: 09:00–13:00 and 14:00–16:00, then Monday 09:00–11:00.
+    expect(a.firstViable).toBe("2027-01-18T11:00");
   });
 
   /** Ana's 1 h + 7 h again; «Ajustes» waits for Carla's «Visto bueno legal» through a link with a delay. */
@@ -192,5 +194,91 @@ describe("hours before the work can start do not count for it", () => {
     const b = open(assess(trial, trial.commitments![0]!, NOW));
     expect(b.status).toBe("on_track");
     expect(b.gapMinutes).toBe(0);
+  });
+
+  /**
+   * Ana: «Ajustes» waits for Carla through a link with a delay, and «Cierre de mes» (another project) takes her Friday
+   * morning. Beto, same profile, works his own hours and has «Mesa de ayuda» in that other project.
+   */
+  function handOver(type: "FS" | "SS", shift: Range, mesa: { hours: number; at: string }, ajustes = 7, promised = "2027-01-15T22:00") {
+    const plan = emptyPlan("Regresión: traspaso con desfase", "2027-01-11");
+    delete plan.queue;
+    const ana = addPerson(plan, "Ana Rojas")!, beto = addPerson(plan, "Beto Díaz")!, carla = addPerson(plan, "Carla Soto")!;
+    const dev = addProfile(plan, "Analista Programador")!, law = addProfile(plan, "Abogada")!;
+    setProfile(plan, ana, dev); setProfile(plan, beto, dev); setProfile(plan, carla, law);
+    expect(setSchedule(plan, beto, { days: { 1: [shift], 2: [shift], 3: [shift], 4: [shift], 5: [shift] } })).toBe(true);
+    const p = plan.input.projects[0]!.id;
+    fill(plan, p, [{ name: "Entrega" }, { name: "Ajustes", hours: ajustes, people: "Ana", child: true }]);
+    if (type === "FS") fill(plan, p, [{ name: "Visto bueno legal", hours: 20, people: "Carla" }]);   // ends Thursday 13:00
+    else { fill(plan, p, [{ name: "Visto bueno legal", hours: 8, people: "Carla" }]); setStart(plan, id(plan, "Visto bueno legal"), "2027-01-14T09:00"); }
+    expect(addDependency(plan, id(plan, "Visto bueno legal"), id(plan, "Ajustes"))).toBeNull();
+    const d = plan.input.dependencies[0]!;
+    d.type = type;
+    d.lagMinutes = type === "FS" ? 2 * H : 6 * H;   // either way Thursday 16:00 on the plan's hours
+    const q = addProject(plan, "Operación", "2027-01-11")!;
+    fill(plan, q, [{ name: "Cierre de mes", hours: 4, people: "Ana" }, { name: "Mesa de ayuda", hours: mesa.hours, people: "Beto" }]);
+    setStart(plan, id(plan, "Cierre de mes"), "2027-01-15T09:00");
+    setStart(plan, id(plan, "Mesa de ayuda"), mesa.at);
+    plan.commitments = [{ id: "c1", name: "Entrega", taskId: id(plan, "Entrega"), promised, protected: false }];
+    return { plan, ana, beto };
+  }
+
+  const shifts = {
+    afternoon: { shift: { start: 14 * H, end: 22 * H }, mesa: { hours: 6, at: "2027-01-14T14:00" } },   // Mesa Thursday 14:00–20:00
+    morning: { shift: { start: 6 * H, end: 15 * H }, mesa: { hours: 2, at: "2027-01-15T06:00" } },      // Mesa Friday 06:00–08:00
+  };
+  for (const type of ["FS", "SS"] as const) {
+    for (const [name, s] of Object.entries(shifts)) {
+      it(`VS-11 ${type} ${name}: handing «Ajustes» to Beto, the card shows the plan as handed over, his other project included`, () => {
+        const { plan, ana, beto } = handOver(type, s.shift, s.mesa);
+        const a = open(assess(plan, plan.commitments![0]!, NOW));
+        expect(a.people).toEqual([{ resourceId: ana, needMinutes: 7 * H, freeMinutes: 4 * H, gapMinutes: 3 * H }]);
+        const o = a.options.find((x): x is Extract<Option, { kind: "reassign" }> => x.kind === "reassign" && x.toId === beto)!;
+        expect(o).toMatchObject({ taskId: id(plan, "Ajustes"), fromId: ana, keepsPromise: true });
+        const trial = applyOption(plan, "c1", o);
+        const before = forecast(plan, NOW), tf = forecast(trial, NOW);
+        const aj = tf.result.tasks[id(plan, "Ajustes")]!;
+        // Where the engine puts the start in the plan as handed over: never later than the card's limit to start.
+        expect(aj.start! >= BLOCK).toBe(true);
+        expect(aj.start! <= o.decideByOnPlan).toBe(true);
+        // That plan, read again, keeps the date, ends where the card says, and nobody is short.
+        const b = open(assess(trial, trial.commitments![0]!, NOW));
+        expect(b.status).toBe("on_track");
+        expect(b.people.every((x) => x.gapMinutes === 0)).toBe(true);
+        expect(b.firstViable).toBe(o.finish);
+        expect(aj.finish! <= o.finish && o.finish <= "2027-01-15T22:00").toBe(true);
+        // Beto's other project stays where it was.
+        const mesa = id(plan, "Mesa de ayuda");
+        expect(tf.result.tasks[mesa]).toMatchObject({ start: before.result.tasks[mesa]!.start, finish: before.result.tasks[mesa]!.finish });
+      });
+    }
+  }
+
+  it("VS-12 a colleague whose other project takes exactly the hours after the start is not offered, wherever in the day they fall", () => {
+    // «Mesa de ayuda» Thursday 14:00–18:00: those are the only hours after the start of «Ajustes», for Ana and for Beto.
+    const { plan, beto } = handOver("FS", { start: 9 * H, end: 18 * H }, { hours: 4, at: BLOCK.replace("16:00", "14:00") }, 4, PROMISED);
+    setStart(plan, id(plan, "Cierre de mes"), "2027-01-14T14:00");
+    plan.input.dependencies = [];
+    setStart(plan, id(plan, "Ajustes"), "2027-01-14T14:00");
+    const a = open(assess(plan, plan.commitments![0]!, NOW));
+    expect(a.gapMinutes).toBe(4 * H);
+    expect(a.options.some((o) => (o.kind === "reassign" || o.kind === "share") && o.toId === beto)).toBe(false);
+  });
+
+  it("VS-13 when the engine measures the delay on the new person's hours, the card follows the plan as handed over", () => {
+    // Without hours of its own for the project, the engine measures the delay on the first person of the task: Ana's
+    // 14:00–16:00 gives Thursday 16:00; Beto's (15:00–23:00) gives 17:00. «Mesa de ayuda» takes his 22:00–23:00.
+    const { plan, beto } = handOver("FS", { start: 15 * H, end: 23 * H }, { hours: 1, at: "2027-01-14T22:00" }, 6, "2027-01-14T23:00");
+    for (const p of plan.input.projects) delete p.calendarId;
+    expect(forecast(plan, NOW).result.tasks[id(plan, "Ajustes")]!.start).toBe(BLOCK);
+    const a = open(assess(plan, plan.commitments![0]!, NOW));
+    expect(a.gapMinutes).toBe(4 * H);
+    // Counting from 16:00 Beto would have 6 h before 22:00; from 17:00, as the handed-over plan has it, only 5 h.
+    const o = a.options.find((x) => x.kind === "reassign" && x.toId === beto);
+    if (o) {
+      const tf = forecast(applyOption(plan, "c1", o), NOW);
+      expect(tf.result.tasks[id(plan, "Ajustes")]!.start).toBe("2027-01-14T17:00");
+    }
+    expect(o).toBeUndefined();
   });
 });
