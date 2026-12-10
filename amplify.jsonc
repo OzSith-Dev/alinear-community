@@ -22,7 +22,7 @@
     // Preview sends its sign-in emails (password reset and the like) through Amazon SES, from the app's own domain,
     // instead of the shared no-reply sender. SMTP_USERNAME and SMTP_PASSWORD are backend secrets of the preview
     // environment (aws amplifygen3 var set --secret --scope BACKEND --env preview). This block replaces the root
-    // backend.auth for preview only; production keeps the root one until it has its own secrets.
+    // backend.auth for preview only.
     "preview": {
       "backend": {
         "auth": {
@@ -45,6 +45,28 @@
         }
       }
     },
-    "production": {}
+    // Production sends them the same way, with its own SMTP credentials (backend secrets of the production environment).
+    "production": {
+      "backend": {
+        "auth": {
+          "appName": "Alinear Community",
+          "emailAndPassword": {
+            "enabled": true,
+            "minPasswordLength": 8
+          },
+          "platform": {
+            "customEmail": {
+              "smtp": {
+                "host": "email-smtp.us-east-2.amazonaws.com",
+                "port": 587,
+                "username": "${env:SMTP_USERNAME}",
+                "password": "${env:SMTP_PASSWORD}",
+                "from": "avisos@avisos.omnisoft.cl"
+              }
+            }
+          }
+        }
+      }
+    }
   }
 }
