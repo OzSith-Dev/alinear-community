@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { ArrowRight, CalendarCheck, CalendarClock, ListRestart, Rocket, CircleCheck, CircleHelp, Clock, Lock, ShieldCheck, Telescope, Trash2, TriangleAlert, UserRoundCog, UserRoundPlus } from "lucide-react";
+import { ArrowRight, CalendarCheck, CalendarClock, GitFork, ListRestart, Rocket, CircleCheck, CircleHelp, Clock, Lock, ShieldCheck, Telescope, Trash2, TriangleAlert, UserRoundCog, UserRoundPlus } from "lucide-react";
 import { type Lang, type T } from "../i18n.ts";
 import { addCommitment, hoursText, parseHours, removeCommitment, rowsOf, setRemaining, type Commitment, type Plan } from "../model.ts";
 import type { PlanStore } from "../store.ts";
@@ -43,7 +43,7 @@ export function VigiaView({ store, t, lang, onGoTo }: { store: PlanStore; t: T; 
   const addGain = (g: Gain) => {
     let ok = false;
     apply((d) => { ok = applyGain(d, g, now); if (!ok) return false; });
-    setNotice(ok ? t(g.kind === "add" ? "vgGainApplied" : "vgGainMoved") : t("vgChanged"));
+    setNotice(ok ? t(g.kind === "add" ? "vgGainApplied" : g.kind === "parallel" ? "vgGainHanded" : "vgGainMoved") : t("vgChanged"));
   };
   /** "3 h" within a day, "2 days" beyond: how much sooner a project would end. */
   const gainText = (from: string, to: string): string => {
@@ -213,15 +213,22 @@ export function VigiaView({ store, t, lang, onGoTo }: { store: PlanStore; t: T; 
               <div key={p.id} className="vg-options" data-gains={p.id}>
                 <h4>{t("vgGainsProject", { project: p.name, date: whenText(lang, mine[0]!.from) })}</h4>
                 {mine.map((g) => (
-                  <div key={g.kind === "add" ? `${g.taskId}|${g.resourceId}` : "reorder"} className="solution" data-gain={g.kind}>
+                  <div key={g.kind === "add" ? `${g.taskId}|${g.resourceId}` : g.kind === "parallel" ? `${g.taskId}>${g.toId}` : "reorder"} className="solution" data-gain={g.kind}>
                     <div>
-                      <strong>{g.kind === "add" ? <UserRoundPlus size={14} /> : <ListRestart size={14} />} {g.kind === "add"
+                      <strong>{g.kind === "add" ? <UserRoundPlus size={14} /> : g.kind === "parallel" ? <GitFork size={14} /> : <ListRestart size={14} />} {g.kind === "add"
                         ? t("vgGain", { person: person.get(g.resourceId) ?? "?", task: task.get(g.taskId)?.name ?? "—" })
+                        : g.kind === "parallel"
+                        ? t("vgGainParallel", { task: task.get(g.taskId)?.name ?? "—", from: person.get(g.fromId) ?? "?", to: person.get(g.toId) ?? "?" })
                         : t("vgGainReorder", { tasks: g.moves.map((m) => `«${task.get(m.taskId)?.name ?? "—"}»`).join(", ") })}</strong>
                       <span className="small block">{t("vgGainSub", { to: whenText(lang, g.to), from: whenText(lang, g.from), gain: gainText(g.from, g.to) })}</span>
                       <ul className="vg-moves small">
                         {g.kind === "add"
                           ? <li>{t("vgGainAsks", { hours: hoursText(g.addedMinutes), person: person.get(g.resourceId) ?? "?", people: plan.input.assignments.filter((x) => x.taskId === g.taskId).map((x) => person.get(x.resourceId) ?? "?").join(", ") })}</li>
+                          : g.kind === "parallel"
+                          ? <>
+                              <li>{t("vgGainParallelStart", { task: task.get(g.taskId)?.name ?? "—", to: whenText(lang, g.start.to), from: whenText(lang, g.start.from) })}</li>
+                              <li>{t("vgGainParallelAsks", { hours: hoursText(g.addedMinutes), person: person.get(g.toId) ?? "?" })}</li>
+                            </>
                           : <>
                               {g.moves.map((m) => <li key={m.taskId}>{t("vgGainMove", { task: task.get(m.taskId)?.name ?? "—", people: m.resourceIds.map((id) => person.get(id) ?? "?").join(", "), to: whenText(lang, m.to), from: whenText(lang, m.from) })}</li>)}
                               <li>{t("vgGainSameTeam")}</li>
@@ -231,7 +238,7 @@ export function VigiaView({ store, t, lang, onGoTo }: { store: PlanStore; t: T; 
                       </ul>
                       {g.recommended && <span className="pill ok">{t("vgRecommended")}: {t(g.recommended === "sooner" ? "vgWhySooner" : g.recommended === "capacity" ? "vgWhyCapacity" : "vgWhyChanges")}</span>}
                     </div>
-                    <button type="button" className={`btn edit-only${g.recommended ? " primary" : ""}`} onClick={() => addGain(g)}>{t(g.kind === "add" ? "vgGainAdd" : "vgGainBring")}</button>
+                    <button type="button" className={`btn edit-only${g.recommended ? " primary" : ""}`} onClick={() => addGain(g)}>{t(g.kind === "add" ? "vgGainAdd" : g.kind === "parallel" ? "vgGainHand" : "vgGainBring")}</button>
                   </div>
                 ))}
               </div>

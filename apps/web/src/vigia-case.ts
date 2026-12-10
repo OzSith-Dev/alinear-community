@@ -36,6 +36,7 @@ export function vigiaCase(lang: "en" | "es" = "es"): { plan: Plan; ids: CaseIds 
     developer: es ? "Analista Programador" : "Developer", designer: es ? "Diseñadora UX" : "UX designer",
   };
   const plan = emptyPlan(n.plan, CASE.monday);
+  delete plan.queue;   // the case is about two things asked of Ana at once: no automatic order
   const ana = addPerson(plan, "Ana Rojas")!, beto = addPerson(plan, "Beto Díaz")!, carla = addPerson(plan, "Carla Soto")!;
   // Ana and Beto share a profile, so one can take the other's work; Carla does something else.
   const developer = addProfile(plan, n.developer)!, designer = addProfile(plan, n.designer)!;

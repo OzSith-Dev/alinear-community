@@ -63,12 +63,12 @@ test("a row is dragged to another place and undo puts it back", async ({ page })
 
 test("dragging from the end of a bar to another bar makes the second task wait", async ({ page }) => {
   await openSample(page);
-  // Two fresh tasks with hours and a person, so both have a bar.
+  // Two fresh tasks with hours and a person each, so both have a bar and neither waits for the other yet.
   const first = page.locator(".grid-row:not(.add) .c-name input").first();
   await first.focus();
   await first.evaluate((el) => {
     const data = new DataTransfer();
-    data.setData("text/plain", "Link from\t8\tZoe\nLink to\t8\tZoe\n");
+    data.setData("text/plain", "Link from\t8\tZoe\nLink to\t8\tYan\n");
     el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
   });
   const rows = page.locator(".grid-row:not(.add)");
@@ -76,9 +76,8 @@ test("dragging from the end of a bar to another bar makes the second task wait",
   const to = rows.filter({ has: page.locator('input[value="Link to"]') });
   const fromNumber = (await from.locator(".c-num .num").textContent())!.trim();
   await expect(to.locator(".c-after input")).toHaveValue("");
-  const bars = page.locator(".gbar");
-  const fromBar = bars.filter({ has: page.locator(".link-dot") }).nth(1);
-  const toBar = bars.nth(2);
+  const fromBar = page.locator('.gbar[title^="Link from"]');
+  const toBar = page.locator('.gbar[title^="Link to"]');
   await fromBar.scrollIntoViewIfNeeded();
   await fromBar.hover();
   const dot = await fromBar.locator(".link-dot").boundingBox();
@@ -88,6 +87,41 @@ test("dragging from the end of a bar to another bar makes the second task wait",
   await page.mouse.move(box!.x + box!.width / 2, box!.y + box!.height / 2, { steps: 6 });
   await page.mouse.up();
   await expect(to.locator(".c-after input")).toHaveValue(fromNumber);
+});
+
+test("a task waits for the previous one of the same person, and runs in parallel when given to someone else or linked as in Project", async ({ page }) => {
+  await openSample(page);
+  const first = page.locator(".grid-row:not(.add) .c-name input").first();
+  await first.focus();
+  await first.evaluate((el) => {
+    const data = new DataTransfer();
+    data.setData("text/plain", "Queue one\t8\tZoe\nQueue two\t8\tZoe\n");
+    el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+  });
+  const rows = page.locator(".grid-row:not(.add)");
+  const one = rows.filter({ has: page.locator('input[value="Queue one"]') });
+  const two = rows.filter({ has: page.locator('input[value="Queue two"]') });
+  const n = (await one.locator(".c-num .num").textContent())!.trim();
+  const link = two.locator(".c-after input");
+  // Same person: the second waits for the first by itself, and starts later.
+  await expect(link).toHaveValue(n);
+  await expect(two.locator(".c-after")).toHaveClass(/auto/);
+  const startOf = (row: typeof one) => row.locator(".c-date").first().textContent();
+  expect(await startOf(two)).not.toBe(await startOf(one));
+  // Another person takes it: no wait, both start together.
+  const people = two.locator(".c-people input");
+  await people.fill("Yan");
+  await people.press("Enter");
+  await expect(link).toHaveValue("");
+  expect(await startOf(two)).toBe(await startOf(one));
+  // Written as in Project: start-to-start with a lag; what is not understood is refused.
+  await link.fill(`${n}SS+1d`);
+  await link.press("Enter");
+  await expect(link).toHaveValue(`${n}SS+1d`);
+  expect(await startOf(two)).not.toBe(await startOf(one));
+  await link.fill(`${n}XX`);
+  await link.press("Enter");
+  await expect(page.locator(".notice")).toContainText("as in Project");
 });
 
 test("a person's hours are set day by day, with a night shift, and undo puts them back", async ({ page }) => {

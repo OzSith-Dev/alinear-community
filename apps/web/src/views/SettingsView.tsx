@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link2 } from "lucide-react";
 import type { Lang, T } from "../i18n.ts";
-import { emptyPlan, setSettings, type WorkSettings } from "../model.ts";
+import { emptyPlan, setQueue, setSettings, type WorkSettings } from "../model.ts";
 import { samplePlan } from "../sample.ts";
 import type { PlanStore } from "../store.ts";
 import { todayLocal } from "../timeline.ts";
@@ -49,6 +49,8 @@ export function SettingsView({ store, t, lang, onLang, share, access }: { store:
           </select>
         </label>
       </div>
+
+      <label className="check queue-toggle"><input type="checkbox" checked={!!plan.queue} onChange={(e) => apply((d) => setQueue(d, e.target.checked))} /> <span><strong>{t("queueLabel")}</strong><span className="small block">{t("queueHint")}</span></span></label>
 
       <h2>{t("settingsTitle")}</h2>
       <div className="form-row">{time("dayStart")}{time("breakStart")}{time("breakEnd")}{time("dayEnd")}{time("fridayEnd")}</div>

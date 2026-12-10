@@ -17,7 +17,7 @@ console.log(`  compromisos: ${assessAll(plan, now).map((a) => `${a.commitmentId}
 const found = gains(plan, now);
 console.log("\nSugerencias para terminar antes:");
 for (const g of found) {
-  console.log(`  ${g.kind === "add" ? `sumar a ${name(g.resourceId)} en «${name(g.taskId)}»` : `mismo equipo: ${g.moves.map((m) => `«${name(m.taskId)}» (${m.resourceIds.map(name).join(", ")}) parte ${m.to} en vez de ${m.from}`).join("; ")}`}`);
+  console.log(`  ${g.kind === "add" ? `sumar a ${name(g.resourceId)} en «${name(g.taskId)}»` : g.kind === "parallel" ? `en paralelo: ${name(g.toId)} hace «${name(g.taskId)}» (parte ${g.start.to} en vez de ${g.start.from})` : `mismo equipo: ${g.moves.map((m) => `«${name(m.taskId)}» (${m.resourceIds.map(name).join(", ")}) parte ${m.to} en vez de ${m.from}`).join("; ")}`}`);
   console.log(`    ${name(g.projectId)} termina ${g.to} en vez de ${g.from} · gana ${h(g.gainedMinutes)} hábiles · capacidad adicional ${h(g.addedMinutes)}${g.recommended ? ` · RECOMENDADA (${g.recommended})` : ""}`);
   for (const i of g.impacts) console.log(`    compromiso ${i.commitmentId}: su trabajo termina ${i.to} en vez de ${i.from}`);
   console.log(`    protegidos intactos: ${g.protectedIds.join(", ") || "—"}`);

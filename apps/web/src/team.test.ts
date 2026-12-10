@@ -7,6 +7,7 @@ const MONDAY = "2026-10-19";
 
 function team() {
   const plan = emptyPlan("Launch", MONDAY);
+  delete plan.queue;   // this test is about work that overlaps
   const pid = plan.input.projects[0]!.id;
   const a = addTask(plan, pid, null, "Design")!;
   const b = addTask(plan, pid, a, "Build")!;

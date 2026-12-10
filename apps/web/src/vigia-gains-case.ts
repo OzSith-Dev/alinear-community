@@ -23,6 +23,7 @@ export function gainsCase(lang: "en" | "es" = "es"): { plan: Plan; ids: GainsCas
     developer: es ? "Analista Programador" : "Developer", designer: es ? "Diseñadora UX" : "UX designer",
   };
   const plan = emptyPlan(n.plan, GAINS_CASE.monday);
+  delete plan.queue;   // the build waits for a date here, not for the automatic order
   const ana = addPerson(plan, "Ana Rojas")!, beto = addPerson(plan, "Beto Díaz")!, carla = addPerson(plan, "Carla Soto")!;
   const developer = addProfile(plan, n.developer)!, designer = addProfile(plan, n.designer)!;
   for (const r of plan.input.resources) setProfile(plan, r.id, r.id === carla ? designer : developer);

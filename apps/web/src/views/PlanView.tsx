@@ -4,7 +4,7 @@ import { calendarIntervalsOn, isoWeekday } from "@alinear/scheduling";
 import { monthLabel, shortDate, type Key, type Lang, type T } from "../i18n.ts";
 import {
   MAX_PROJECTS, MAX_TASKS, addDependency, moveTaskTo, pasteTasks, type DropWhere, addProject, addTask, addTaskInside, hoursText, indent, moveTask, outdent, parseHours, peopleText, predecessorsText, removeProject, removeTask, renameTask,
-  rowsOf, setMilestone, setPeople, setPredecessors, setProgress, setWorkMinutes, updateProject, type Overload, type PredecessorError, type Row,
+  rowsOf, setMilestone, setPeople, setPredecessors, linkSource, setProgress, setWorkMinutes, updateProject, type Overload, type PredecessorError, type Row,
 } from "../model.ts";
 import type { PlanStore } from "../store.ts";
 import { daysOf, rangeOf, todayLocal, xOf } from "../timeline.ts";
@@ -12,7 +12,7 @@ import { daysOf, rangeOf, todayLocal, xOf } from "../timeline.ts";
 const ROW_H = 34;
 const HEAD_H = 46;
 const ZOOMS = [6, 10, 16, 24, 34];
-const PRED_ERROR: Record<PredecessorError, Key> = { unknown_row: "errUnknownRow", self: "errSelf", cycle: "errCycle", own_summary: "errOwnSummary" };
+const PRED_ERROR: Record<PredecessorError, Key> = { unknown_row: "errUnknownRow", self: "errSelf", cycle: "errCycle", own_summary: "errOwnSummary", bad_link: "errLink" };
 
 /** Text cell that keeps a draft while typing and commits on Enter or when it loses focus. */
 export function Cell({ value, onCommit, className, placeholder, align, disabled, inputRef, onEnter, onFocus, onPasteRows, label }: {
@@ -261,9 +261,9 @@ export function PlanView({ store, projectId, onProject, overloads, focusTask, t,
                 <span className="c-people">
                   {leaf ? <Cell label={t("colPeople")} value={peopleText(plan, r.task.id)} placeholder={t("peoplePlaceholder")} onCommit={(v) => apply((d) => setPeople(d, r.task.id, v))} /> : <span className="ro" />}
                 </span>
-                <span className="c-after">
+                <span className={`c-after${linkSource(plan, r.task.id) === "auto" ? " auto" : ""}`} title={linkSource(plan, r.task.id) === "auto" ? t("afterAuto") : linkSource(plan, r.task.id) === "manual" ? t("afterManual") : undefined}>
                   {r.hasChildren ? <span className="ro" /> : (
-                    <Cell label={t("colAfter")} value={predecessorsText(plan, r.task.id, rows)} onCommit={(v) => {
+                    <Cell label={t("colAfter")} value={predecessorsText(plan, r.task.id, rows, lang === "es")} onCommit={(v) => {
                       let err: PredecessorError | null = null;
                       apply((d) => { err = setPredecessors(d, r.task.id, v, rowsOf(d.input, project.id)); if (err) return false; });
                       if (err) setNotice(t(PRED_ERROR[err]));
@@ -307,10 +307,13 @@ export function PlanView({ store, projectId, onProject, overloads, focusTask, t,
                   if (!a || !b) return null;
                   const y1 = i * ROW_H + ROW_H / 2;
                   const y2 = j * ROW_H + ROW_H / 2;
-                  const turn = Math.max(a.x2 + 6, Math.min(b.x1 - 6, a.x2 + 6));
-                  const path = b.x1 >= turn
-                    ? `M${a.x2},${y1} H${turn} V${y2} H${b.x1}`
-                    : `M${a.x2},${y1} H${turn} V${y2 - Math.sign(y2 - y1) * (ROW_H / 2)} H${b.x1 - 6} V${y2} H${b.x1}`;
+                  // From the end or the start of one bar to the start or the end of the other, by the kind of link.
+                  const ax = dep.type === "FS" || dep.type === "FF" ? a.x2 : a.x1;
+                  const bx = dep.type === "FS" || dep.type === "SS" ? b.x1 : b.x2;
+                  const turn = dep.type === "FS" || dep.type === "FF" ? ax + 6 : ax - 6;
+                  const path = dep.type !== "FS" || bx >= turn
+                    ? `M${ax},${y1} H${turn} V${y2} H${bx}`
+                    : `M${ax},${y1} H${turn} V${y2 - Math.sign(y2 - y1) * (ROW_H / 2)} H${bx - 6} V${y2} H${bx}`;
                   return <path key={dep.id} d={path} />;
                 })}
                 {linking && <line className="linking" x1={linking.x1} y1={linking.y1} x2={linking.x2} y2={linking.y2} />}

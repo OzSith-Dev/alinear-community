@@ -8,7 +8,7 @@
 
 import {
   addDays, chileHolidayExceptions, isLocalDate, schedule,
-  type Assignment, type Calendar, type Conflict, type ScheduleInput, type ScheduleResult, type Task, type TimeInterval, type Weekday,
+  type Assignment, type Calendar, type Conflict, type DependencyType, type ScheduleInput, type ScheduleResult, type Task, type TimeInterval, type Weekday,
 } from "@alinear/scheduling";
 
 export const MAX_PROJECTS = 3;
@@ -89,6 +89,12 @@ export interface Plan {
   commitments?: Commitment[];
   /** Hours still to do on a task as estimated by a person on a date, by task id. Never derived from logged hours. */
   remaining?: Record<string, RemainingEstimate>;
+  /**
+   * Present when each person does one task after another: a task waits, by default, for the previous row of the
+   * same project given to the same person. `auto` holds the ids of the links made that way; `manual` the tasks whose
+   * predecessors were typed by hand, which the automatic order leaves alone.
+   */
+  queue?: { auto: string[]; manual: string[] };
   /** A fixed "now" (local date-time) for a demonstration plan; absent in real plans, which use the clock. */
   demoNow?: string;
   /** Counter for new ids. */
@@ -414,7 +420,7 @@ export function setCapacity(plan: Plan, resourceId: string, patch: Partial<Perso
 
 export function emptyPlan(name: string, startDate: string): Plan {
   const plan: Plan = {
-    schema: 1, name, settings: { ...DEFAULT_SETTINGS }, seq: 1,
+    schema: 1, name, settings: { ...DEFAULT_SETTINGS }, seq: 1, queue: { auto: [], manual: [] },
     input: { tenantId: TENANT, calendars: [], resources: [], absences: [], projects: [], allocations: [], tasks: [], dependencies: [], assignments: [] },
   };
   addProject(plan, "Project 1", startDate);
@@ -609,6 +615,7 @@ export function addToTask(plan: Plan, taskId: string, resourceId: string): boole
   if (!t || t.kind !== "task" || !plan.input.resources.some((r) => r.id === resourceId) || plan.input.assignments.some((a) => a.taskId === taskId && a.resourceId === resourceId)) return false;
   plan.input.assignments.push({ id: nextId(plan, "a"), tenantId: TENANT, taskId, resourceId, workMinutes: 0, mode: { kind: "percent", percent: 100 } });
   shareWork(plan, t);
+  resequence(plan);
   return true;
 }
 
@@ -780,13 +787,37 @@ export function setPeople(plan: Plan, taskId: string, text: string): void {
   }
   plan.input.assignments = [...plan.input.assignments.filter((a) => a.taskId !== taskId), ...next];
   shareWork(plan, t);
+  resequence(plan);
 }
 
 // ------------------------------------------------------------------ predecessors
 
-export function predecessorsText(plan: Plan, taskId: string, rows: Row[]): string {
+// Written as in Microsoft Project: the row number, the kind of link when it is not finish-to-start, and a lag.
+// "3" · "3SS" (start together) · "3FS+2d" (two working days after it ends) · "4FF-4h". In Spanish: FC, CC, FF, CF.
+
+const LINK_IN: Record<string, DependencyType> = { FS: "FS", SS: "SS", FF: "FF", SF: "SF", FC: "FS", CC: "SS", CF: "SF" };
+const LINK_ES: Record<DependencyType, string> = { FS: "FC", SS: "CC", FF: "FF", SF: "CF" };
+
+/** Working minutes of a full day of the plan: what "1d" of lag means. */
+export function dayMinutes(plan: Plan): number {
+  const s = plan.settings;
+  const rest = s.breakEnd > s.breakStart && s.breakStart > s.dayStart && s.breakEnd < s.dayEnd ? s.breakEnd - s.breakStart : 0;
+  return Math.max(60, s.dayEnd - s.dayStart - rest);
+}
+
+function lagText(plan: Plan, minutes: number): string {
+  if (!minutes) return "";
+  const m = Math.abs(minutes), day = dayMinutes(plan);
+  return `${minutes > 0 ? "+" : "-"}${m % day === 0 ? `${m / day}d` : m % 60 === 0 ? `${m / 60}h` : `${m}m`}`;
+}
+
+export function predecessorsText(plan: Plan, taskId: string, rows: Row[], es = false): string {
   const number = new Map(rows.map((r) => [r.task.id, r.number] as const));
-  return plan.input.dependencies.filter((d) => d.successorId === taskId).map((d) => number.get(d.predecessorId)).filter((n): n is number => n !== undefined).sort((a, b) => a - b).join(", ");
+  return plan.input.dependencies
+    .filter((d) => d.successorId === taskId && number.has(d.predecessorId))
+    .sort((x, y) => number.get(x.predecessorId)! - number.get(y.predecessorId)!)
+    .map((d) => `${number.get(d.predecessorId)}${d.type !== "FS" || d.lagMinutes ? (es ? LINK_ES[d.type] : d.type) : ""}${lagText(plan, d.lagMinutes)}`)
+    .join(", ");
 }
 
 function reaches(plan: Plan, from: string, target: string, extra: Array<[string, string]>): boolean {
@@ -806,28 +837,118 @@ function reaches(plan: Plan, from: string, target: string, extra: Array<[string,
   return false;
 }
 
-export type PredecessorError = "unknown_row" | "self" | "cycle" | "own_summary";
+export type PredecessorError = "unknown_row" | "self" | "cycle" | "own_summary" | "bad_link";
 
-/** "1, 3" → finish-to-start links from rows 1 and 3 of the same project. Returns the reason when nothing is changed. */
-export function setPredecessors(plan: Plan, taskId: string, text: string, rows: Row[]): PredecessorError | null {
+interface LinkSpec { id: string; type: DependencyType; lagMinutes: number }
+
+function parseLinks(plan: Plan, taskId: string, text: string, rows: Row[]): LinkSpec[] | PredecessorError {
   const byNumber = new Map(rows.map((r) => [r.number, r.task.id] as const));
-  const ids: string[] = [];
-  for (const part of text.split(/[,;\s]+/).filter(Boolean)) {
-    const id = byNumber.get(Number(part));
+  const day = dayMinutes(plan);
+  const out: LinkSpec[] = [];
+  // Plain numbers may be separated by spaces; a link with a kind or a lag is one piece between commas.
+  const parts = text.split(/[,;]/).flatMap((p) => (/[a-zA-Z+-]/.test(p) ? [p] : p.split(/\s+/))).map((p) => p.trim()).filter(Boolean);
+  for (const part of parts) {
+    const m = /^(\d+)\s*([a-zA-Z]{2})?\s*(?:([+-])\s*(\d+(?:[.,]\d+)?)\s*([a-zA-Zíá]*))?$/.exec(part);
+    if (!m) return "bad_link";
+    const type = m[2] ? LINK_IN[m[2].toUpperCase()] : "FS";
+    if (!type) return "bad_link";
+    let lagMinutes = 0;
+    if (m[3]) {
+      const unit = (m[5] || "d").toLowerCase();
+      const per = unit.startsWith("d") ? day : unit.startsWith("h") ? 60 : unit.startsWith("m") ? 1 : unit.startsWith("w") || unit.startsWith("s") ? day * 5 : null;
+      if (per === null) return "bad_link";
+      lagMinutes = Math.round(Number(m[4]!.replace(",", ".")) * per) * (m[3] === "-" ? -1 : 1);
+    }
+    const id = byNumber.get(Number(m[1]));
     if (!id) return "unknown_row";
     if (id === taskId) return "self";
     if (descendants(plan, taskId).includes(id) || descendants(plan, id).includes(taskId)) return "own_summary";
-    if (!ids.includes(id)) ids.push(id);
+    if (!out.some((x) => x.id === id)) out.push({ id, type, lagMinutes });
   }
+  return out;
+}
+
+/**
+ * Sets what a task waits for, from the text of the predecessors column. Returns the reason when nothing is changed.
+ * Where each person does one task after another, typing here takes the task out of the automatic order (it keeps
+ * exactly what was typed, or nothing: free to run next to other work); "auto" puts it back.
+ */
+export function setPredecessors(plan: Plan, taskId: string, text: string, rows: Row[]): PredecessorError | null {
   const kept = plan.input.dependencies.filter((d) => d.successorId !== taskId);
+  if (plan.queue && /^auto/i.test(text.trim())) {
+    plan.input.dependencies = kept;
+    plan.queue.manual = plan.queue.manual.filter((id) => id !== taskId);
+    resequence(plan);
+    return null;
+  }
+  const specs = parseLinks(plan, taskId, text, rows);
+  if (typeof specs === "string") return specs;
+  const now = plan.input.dependencies.filter((d) => d.successorId === taskId);
+  if (now.length === specs.length && specs.every((x) => now.some((d) => d.predecessorId === x.id && d.type === x.type && d.lagMinutes === x.lagMinutes))) return null;
   const trial: Plan = { ...plan, input: { ...plan.input, dependencies: kept } };
   const added: Array<[string, string]> = [];
-  for (const id of ids) {
-    if (reaches(trial, taskId, id, added)) return "cycle";
-    added.push([id, taskId]);
+  for (const x of specs) {
+    if (reaches(trial, taskId, x.id, added)) return "cycle";
+    added.push([x.id, taskId]);
   }
-  plan.input.dependencies = [...kept, ...ids.map((id) => ({ id: nextId(plan, "d"), tenantId: TENANT, predecessorId: id, successorId: taskId, type: "FS" as const, lagMinutes: 0 }))];
+  plan.input.dependencies = [...kept, ...specs.map((x) => ({ id: nextId(plan, "d"), tenantId: TENANT, predecessorId: x.id, successorId: taskId, type: x.type, lagMinutes: x.lagMinutes }))];
+  if (plan.queue) {
+    if (!plan.queue.manual.includes(taskId)) plan.queue.manual.push(taskId);
+    resequence(plan);
+  }
   return null;
+}
+
+// ------------------------------------------------------------------ one task after another, person by person
+
+/**
+ * Rebuilds the automatic links of a plan whose people do one task at a time: in each project, every task waits for
+ * the previous row given to the same person. Links typed or drawn by hand are never touched, and a task whose
+ * predecessors were typed by hand gets none. Giving a task to someone else moves it to that person's row of work, so
+ * it runs next to what the first person is doing. Does nothing in a plan without the automatic order.
+ */
+export function resequence(plan: Plan): void {
+  const q = plan.queue;
+  if (!q) return;
+  const old = new Map(plan.input.dependencies.filter((d) => q.auto.includes(d.id)).map((d) => [`${d.predecessorId}>${d.successorId}`, d.id] as const));
+  plan.input.dependencies = plan.input.dependencies.filter((d) => !q.auto.includes(d.id));
+  const alive = new Set(plan.input.tasks.map((t) => t.id));
+  q.manual = q.manual.filter((id) => alive.has(id));
+  const auto: string[] = [];
+  for (const p of plan.input.projects) {
+    const last = new Map<string, string>();
+    for (const r of rowsOf(plan.input, p.id)) {
+      if (r.task.kind !== "task" || r.hasChildren) continue;
+      const people = plan.input.assignments.filter((a) => a.taskId === r.task.id).map((a) => a.resourceId);
+      if (!q.manual.includes(r.task.id)) {
+        for (const prev of new Set(people.map((id) => last.get(id)).filter((x): x is string => !!x))) {
+          if (plan.input.dependencies.some((d) => d.predecessorId === prev && d.successorId === r.task.id) || reaches(plan, r.task.id, prev, [])) continue;
+          const id = old.get(`${prev}>${r.task.id}`) ?? nextId(plan, "d");
+          plan.input.dependencies.push({ id, tenantId: TENANT, predecessorId: prev, successorId: r.task.id, type: "FS", lagMinutes: 0 });
+          auto.push(id);
+        }
+      }
+      for (const id of people) last.set(id, r.task.id);
+    }
+  }
+  q.auto = auto;
+}
+
+/** Turns the automatic order on or off. Off removes the links it made and keeps the ones typed or drawn by hand. */
+export function setQueue(plan: Plan, on: boolean): void {
+  if (on) { plan.queue ??= { auto: [], manual: [] }; resequence(plan); return; }
+  if (!plan.queue) return;
+  const auto = new Set(plan.queue.auto);
+  plan.input.dependencies = plan.input.dependencies.filter((d) => !auto.has(d.id));
+  delete plan.queue;
+}
+
+/** "auto": every link of the task was made by the automatic order; "manual": its predecessors were typed by hand. */
+export function linkSource(plan: Plan, taskId: string): "auto" | "manual" | null {
+  if (!plan.queue) return null;
+  if (plan.queue.manual.includes(taskId)) return "manual";
+  const mine = plan.input.dependencies.filter((d) => d.successorId === taskId);
+  return mine.length > 0 && mine.every((d) => plan.queue!.auto.includes(d.id)) ? "auto" : null;
 }
 
 /** One more finish-to-start link, as drawn on the chart from one bar to another. */

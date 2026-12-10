@@ -2,6 +2,9 @@
  * Vigía's suggestions to deliver sooner, for each project still open. Two kinds, compared side by side:
  *
  * - "add": a person who is free and shares a profile with someone on a task joins it.
+ * - "parallel": a whole task that waits its turn behind other work of the same person goes to a free person with the
+ *   same profile, who does it next to that work. Where each person does one task after another, the task leaves the
+ *   first person's row of work and joins the other's; links typed or drawn by hand stay as they are.
  * - "reorder": the same team, with work that was waiting for a date (not for another task) started earlier, next to
  *   or ahead of other work. Links between tasks are never removed or loosened: the only wait a suggestion lifts is a
  *   start date kept on the task itself, and only for work nobody has begun.
@@ -13,7 +16,7 @@
  */
 
 import { addDays, calendarIntervalsOn, type ScheduleResult } from "@alinear/scheduling";
-import { addToTask, type Plan } from "./model.ts";
+import { addToTask, resequence, type Plan } from "./model.ts";
 import { assessAll, forecast, protectedIntact, scopeLeaves, type Forecast } from "./vigia.ts";
 
 /** A promised delivery whose work would end at another moment. Protected ones never appear: they are left as they are. */
@@ -38,6 +41,7 @@ interface GainBase {
 }
 export type Gain =
   | (GainBase & { kind: "add"; taskId: string; resourceId: string })
+  | (GainBase & { kind: "parallel"; taskId: string; fromId: string; toId: string; start: { from: string; to: string } })
   | (GainBase & { kind: "reorder"; moves: GainMove[] });
 
 /** How many trial plans are scheduled at most for each kind; big plans get suggestions for their largest tasks first. */
@@ -86,7 +90,17 @@ export function workingMinutes(plan: Plan, from: string, to: string): number {
   return total;
 }
 
-const key = (g: Gain): string => (g.kind === "add" ? `add|${g.taskId}|${g.resourceId}` : `reorder|${g.moves.map((m) => `${m.taskId}>${m.to}`).join()}`);
+/** Hands a whole task from one person to another, and lets the automatic order follow. */
+function handOver(plan: Plan, taskId: string, fromId: string, toId: string): boolean {
+  const mine = plan.input.assignments.filter((a) => a.taskId === taskId);
+  const a = mine.find((x) => x.resourceId === fromId);
+  if (!a || mine.some((x) => x.resourceId === toId) || !plan.input.resources.some((r) => r.id === toId)) return false;
+  a.resourceId = toId;
+  resequence(plan);
+  return true;
+}
+
+const key = (g: Gain): string => (g.kind === "add" ? `add|${g.taskId}|${g.resourceId}` : g.kind === "parallel" ? `parallel|${g.taskId}|${g.fromId}|${g.toId}` : `reorder|${g.moves.map((m) => `${m.taskId}>${m.to}`).join()}`);
 
 /** Every suggestion for each project still open at `now`, the recommended one of each project first. */
 export function gains(plan: Plan, now: string): Gain[] {
@@ -142,12 +156,38 @@ export function gains(plan: Plan, now: string): Gain[] {
     }
     const options = found.sort((a, b) => a.to.localeCompare(b.to)).slice(0, PER_PROJECT);
 
+    // ---- hand a whole task to someone free, to run next to the rest ----
+    const begun = (id: string): boolean => { const t = plan.input.tasks.find((x) => x.id === id); return !t || (t.percentComplete ?? 0) > 0 || !!t.actualStart || (plan.timeLog ?? []).some((e) => e.taskId === id); };
+    const side: Gain[] = [];
+    for (const t of open) {
+      if (begun(t.id)) continue;
+      const on = plan.input.assignments.filter((a) => a.taskId === t.id).map((a) => a.resourceId);
+      let best: { gain: Gain; trial: Plan } | null = null;
+      for (const fromId of on) {
+        const profile = profileOf.get(fromId);
+        if (!profile) continue;
+        for (const c of plan.input.resources) {
+          if (c.profile !== profile || on.includes(c.id)) continue;
+          if (trials++ >= MAX_TRIALS * 2) break;
+          const trial = structuredClone(plan);
+          if (!handOver(trial, t.id, fromId, c.id)) continue;
+          const tf = forecast(trial, now);
+          const to = projectEnd(tf.result, ids);
+          const was = fc.result.tasks[t.id]?.start ?? null, start = tf.result.tasks[t.id]?.start ?? null;
+          if (!to || to >= from || !was || !start || overloadWorse(base, overload(tf.result))) continue;
+          if (!best || to < best.gain.to) best = { trial, gain: { kind: "parallel", taskId: t.id, fromId, toId: c.id, start: { from: was, to: start }, ...common(tf, to, tf.shares.get(`${t.id}|${c.id}`) ?? 0) } };
+        }
+      }
+      if (best && safe(best.trial)) side.push(best.gain);
+    }
+    options.push(...side.sort((a, b) => a.to.localeCompare(b.to)).slice(0, PER_PROJECT));
+
     // ---- the same team, in another order ----
     const again = reorder(plan, now, fc, base, p.id, ids, from);
     if (again && safe(again.trial)) options.push({ kind: "reorder", moves: again.moves, ...common(again.tf, again.to, 0) });
 
     // ---- which one ----
-    const changes = (g: Gain): number => (g.kind === "add" ? 1 : g.moves.length);
+    const changes = (g: Gain): number => (g.kind === "reorder" ? g.moves.length : 1);
     const day = (g: Gain): string => g.to.slice(0, 10);
     options.sort((a, b) => day(a).localeCompare(day(b)) || a.addedMinutes - b.addedMinutes || changes(a) - changes(b) || a.to.localeCompare(b.to));
     const [first, second] = options;
@@ -227,6 +267,7 @@ export function applyGain(plan: Plan, gain: Gain, now: string): boolean {
   const fresh = gains(plan, now).find((g) => key(g) === key(gain));
   if (!fresh) return false;
   if (fresh.kind === "add") return addToTask(plan, fresh.taskId, fresh.resourceId);
+  if (fresh.kind === "parallel") return handOver(plan, fresh.taskId, fresh.fromId, fresh.toId);
   for (const m of fresh.moves) { const t = plan.input.tasks.find((x) => x.id === m.taskId); if (t) t.startNoEarlierThan = m.to; }
   return true;
 }

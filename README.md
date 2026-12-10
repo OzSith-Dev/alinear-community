@@ -15,6 +15,13 @@ all the projects of the plan. It never moves your plan on its own. You decide.
 
 - **Task grid and Gantt chart.** Type tasks, hours, people and predecessors like in a spreadsheet. Sections, subtasks,
   milestones, progress, undo and redo.
+- **One task after another, or in parallel.** In a new plan a task waits by default for the previous row given to the
+  same person, so nobody is planned on two things at once. To work in parallel, give the task to another person (it
+  moves to that person's own order) or change its predecessors, written as in Microsoft Project: the row, the kind
+  of link and a lag (`3`, `3SS` to start together, `3FS+2d`, `4FF-4h`; in Spanish `FC`, `CC`, `FF`, `CF`). Typing
+  `auto` goes back to the person's order; the switch is in Settings and is off in plans made before it existed.
+  Vigía uses the same rule: handing a task to someone free takes it out of the first person's order, and it suggests
+  that when it ends a project sooner. See [docs/parallel-work.md](docs/parallel-work.md).
 - **A first draft with AI.** Describe the project in a sentence ("move the ERP to the cloud with 4 people in 6
   weeks") and a model on Amazon Bedrock proposes phases, tasks, hours, people and dependencies. The engine schedules
   the draft before you see it, so the preview already says when it would end and whether it asks anyone for more

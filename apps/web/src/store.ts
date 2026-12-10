@@ -4,7 +4,7 @@
  */
 
 import { useCallback, useMemo, useRef, useState } from "react";
-import { compute, type Computed, type Plan } from "./model.ts";
+import { compute, resequence, type Computed, type Plan } from "./model.ts";
 
 export interface PlanStore {
   plan: Plan;
@@ -41,6 +41,8 @@ export function usePlanStore(initial: Plan): PlanStore {
   const apply = useCallback((fn: (draft: Plan) => void | false) => {
     const draft = structuredClone(current.current);
     if (fn(draft) === false) return;
+    // Rows moved, removed or given to someone else: the automatic order follows, in the same undo step.
+    resequence(draft);
     push(draft);
   }, [push]);
 

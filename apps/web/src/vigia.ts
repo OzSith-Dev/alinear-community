@@ -23,7 +23,7 @@ import {
   addDays, calendarIntervalsOn, intersectIntervals, resourceIntervalsOn, schedule, splitLocalDateTime, makeLocalDateTime,
   type ScheduleInput, type ScheduleResult, type Task, type TimeInterval,
 } from "@alinear/scheduling";
-import { TENANT, calendarOf, type Commitment, type Plan } from "./model.ts";
+import { TENANT, calendarOf, resequence, type Commitment, type Plan } from "./model.ts";
 
 // ------------------------------------------------------------------ what is left to do
 
@@ -428,6 +428,8 @@ export function applyOption(plan: Plan, commitmentId: string, option: Option): P
       next.input.assignments.push({ id: `a${next.seq++}`, tenantId: TENANT, taskId: part.taskId, resourceId: option.toId, workMinutes: moved, mode: { ...from.mode } });
     }
   }
+  // Work that changed hands leaves one person's row of tasks and joins the other's: it can now run next to it.
+  if (option.kind === "reassign" || option.kind === "share") resequence(next);
   return next;
 }
 
@@ -599,6 +601,8 @@ export function approveOption(plan: Plan, commitmentId: string, option: Option, 
   if (!fresh) return false;
   const next = applyOption(plan, commitmentId, fresh);
   plan.input.assignments = next.input.assignments;
+  plan.input.dependencies = next.input.dependencies;
+  if (next.queue) plan.queue = next.queue;
   plan.input.tasks = next.input.tasks;
   plan.seq = next.seq;
   if (next.commitments) plan.commitments = next.commitments;

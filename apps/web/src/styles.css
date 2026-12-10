@@ -787,3 +787,6 @@ table.sched-table tfoot th { font-weight: 700; }
 .vg-moves { margin: 4px 0 0; padding-left: 18px; color: var(--muted); }
 .vg-gains .vg-options { margin-top: 8px; }
 .vg-none { color: var(--muted); }
+
+.c-after.auto .cell, .c-after.auto input { color: var(--muted); font-style: italic; }
+.queue-toggle { align-items: flex-start; margin: 10px 0 4px; }
