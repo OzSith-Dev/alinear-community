@@ -19,6 +19,9 @@ all the projects of the plan. It never moves your plan on its own. You decide.
   weeks") and a model on Amazon Bedrock proposes phases, tasks, hours, people and dependencies. The engine schedules
   the draft before you see it, so the preview already says when it would end and whether it asks anyone for more
   hours than they have. Nothing is created until you accept. Needs an account; 10 drafts a day.
+- **A one-minute tour.** A first visit without an account opens the sample plan with a short walk through it: hours
+  instead of dates, the team's load, conflicts in words and ways out you apply yourself. The compass button brings it
+  back.
 - **Fast entry.** Paste rows copied from a spreadsheet (name, hours, people), drag a row to move it or to put it
   inside a section, and drag from the end of a bar to another bar to make it wait.
 - **Scheduling from work, not from dates.** You say how many hours a task takes and who does it. Start and finish come
@@ -136,10 +139,21 @@ Without a backend the app runs in local mode, which is the full product minus ac
 
 ## Origin and license
 
-The scheduling engine in `packages/scheduling` was first written by the same author for Alinear PM, a separate
-commercial product, and is published here for the first time. Everything else in this repository (the web app, the plan
-model, the database and the AWS Amplify setup) was written for this edition. Comments and messages inside the engine
-are in Spanish; the rest of the code and the documentation are in English.
+Alinear Community is a new application: it was first published in December 2026, and this repository's history starts
+there. One part of it is reused, and this is exactly which:
+
+| Part | Where | Size | Origin |
+|---|---|---|---|
+| Scheduling engine | `packages/scheduling` | about 2,300 lines with its tests | Written earlier by the same author for Alinear PM, a separate closed-source product. Its code is published here for the first time. |
+| Everything else | `apps/web`, `apps/api`, `migrations`, `e2e` | about 6,800 lines | Written for this edition. |
+
+So roughly a quarter of the code is the reused engine: a library with no dependencies and no I/O that turns tasks,
+people and calendars into dates and conflicts. What makes it a product was built here: the plan model and its grid and
+Gantt chart, the simulated ways out of a conflict, tracking and baseline, the time log, personal links and team
+reports, notices by email, drafts with AI, sharing, the Excel writer, the database with its row level security, and
+the AWS Amplify setup. None of the application code, screens or database of Alinear PM is used.
+
+Comments and messages inside the engine are in Spanish; the rest of the code and the documentation are in English.
 
 Third-party dependencies and their licenses are listed in [docs/dependencies.md](docs/dependencies.md).
 

@@ -616,3 +616,17 @@ body { transition: background-color .2s, color .2s; }
 .ai-table .ai-task { padding-left: 14px; display: block; }
 .btn.ai { border-color: color-mix(in srgb, var(--violet) 45%, var(--line)); color: var(--violet); background: color-mix(in srgb, var(--violet-soft) 60%, var(--panel)); }
 .btn.ai:hover:not(:disabled) { background: var(--violet-soft); border-color: var(--violet); }
+
+/* one-minute tour */
+.tour { position: fixed; right: 18px; bottom: 18px; z-index: 50; width: 360px; max-width: calc(100vw - 20px); background: var(--panel); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: var(--r-l); box-shadow: var(--shadow-pop); padding: 12px 16px 14px; display: flex; flex-direction: column; gap: 6px; }
+.tour-head, .tour-foot { display: flex; align-items: center; gap: 8px; }
+.tour-icon { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 8px; background: var(--accent-soft); color: var(--accent); }
+.tour strong { font-size: 16px; letter-spacing: -.01em; }
+.tour p { margin: 0 0 6px; color: var(--muted); line-height: 1.5; }
+.tour-dots { display: flex; gap: 5px; }
+.tour-dots i { width: 7px; height: 7px; border-radius: 50%; background: var(--line); }
+.tour-dots i.on { background: var(--accent); width: 18px; border-radius: 4px; }
+.tour .btn { padding: 6px 12px; }
+@media (max-width: 700px) { .tour { right: 10px; left: 10px; bottom: 10px; width: auto; } }
+/* Without an account the bar also carries the theme, the language and "Sign in": the saved note shrinks to its dot. */
+@media (max-width: 1700px) and (min-width: 701px) { .app.guest .top .save.saved { font-size: 0; gap: 0; } }

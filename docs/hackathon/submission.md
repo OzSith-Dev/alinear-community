@@ -153,8 +153,15 @@ roughly 25 cents, and each account is limited to ten a day.
 
 #### About the code
 
-The scheduling engine was first written by me for a separate commercial product and is published here for the first
-time. The web application, the data model, the database and the Amplify setup were written for this competition.
+Alinear Community is a new application, built and first published during this competition. One part is reused, and I
+want to be exact about it: the scheduling engine, about 2,300 lines with its tests, is a library I wrote earlier for a
+separate closed-source product, and its code is published here for the first time. It has no dependencies and no I/O;
+it turns tasks, people and calendars into dates and conflicts.
+
+Everything else, about 6,800 lines and roughly three quarters of the code, was written for this competition: the web
+application with its grid and Gantt chart, the plan model, the simulated ways out of a conflict, tracking, the time
+log, personal links and team reports, notices by email, drafts with AI, the database with its row level security and
+the Amplify setup. The README has the breakdown by folder.
 
 - Live app: https://alinear-community.amplify.app
 - Source code: https://github.com/OzSith-Dev/alinear-community

@@ -2,6 +2,11 @@ import { expect, test, type Page } from "@playwright/test";
 
 const names = (page: Page) => page.locator(".grid-row:not(.add) .c-name input").evaluateAll((els) => els.map((e) => (e as HTMLInputElement).value));
 
+// The tour opens by itself on a first visit; the other tests start as a visitor who has already seen it.
+test.beforeEach(async ({ page }, info) => {
+  if (!info.title.startsWith("the tour")) await page.addInitScript(() => localStorage.setItem("alinear.tour", "1"));
+});
+
 async function openSample(page: Page) {
   await page.goto("/");
   await expect(page.locator(".landing h1")).toBeVisible();
@@ -127,4 +132,28 @@ test("the team keeps emails and reasons for time off, and progress lists each pe
   await page.getByRole("button", { name: "Progress" }).click();
   await expect(page.locator(".notice")).toContainText("need an account");
   await expect(page.locator("table.pick tbody tr").first()).toBeVisible();
+});
+
+test("the tour opens on a first visit, walks through the sections and does not come back", async ({ page }) => {
+  await openSample(page);
+  const tour = page.locator(".tour");
+  await expect(tour).toContainText("Tasks in hours, not in dates");
+  await tour.getByRole("button", { name: "Next" }).click();
+  await expect(tour).toContainText("The team's load");
+  await expect(page.locator("table.heat")).toBeVisible();
+  await tour.getByRole("button", { name: "Next" }).click();
+  await expect(page.locator(".conflict").first()).toBeVisible();
+  // The screen under the card stays usable.
+  await page.getByRole("button", { name: "Suggest fixes" }).first().click();
+  await expect(page.locator(".solution").first()).toBeVisible();
+  await tour.getByRole("button", { name: "Next" }).click();
+  await tour.getByRole("button", { name: "Next" }).click();
+  await expect(page.locator(".grid-row:not(.add)").first()).toBeVisible();
+  await tour.getByRole("button", { name: "Done" }).click();
+  await expect(tour).toHaveCount(0);
+  await page.reload();
+  await expect(page.locator(".grid-row:not(.add)").first()).toBeVisible();
+  await expect(tour).toHaveCount(0);
+  await page.getByRole("button", { name: "One-minute tour" }).click();
+  await expect(tour).toBeVisible();
 });

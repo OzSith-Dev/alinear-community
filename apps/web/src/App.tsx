@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronLeft, Eye, FileSpreadsheet, Redo2, TriangleAlert, Undo2 } from "lucide-react";
+import { ChevronLeft, Eye, FileSpreadsheet, Redo2, TriangleAlert, Undo2, Compass } from "lucide-react";
 import { cloudEnabled, createMemberLink, currentUser, listMemberLinks, loadPlan, mailAvailable, sendNotices, loadShared, removeMemberLink, savePlan, setSharing, signOut, type CloudUser } from "./cloud.ts";
 import { downloadPlan } from "./export.ts";
 import { initialLang, saveLang, translator, type Key, type Lang, type T } from "./i18n.ts";
@@ -18,6 +18,7 @@ import { CalendarView } from "./views/CalendarView.tsx";
 import { TimeView } from "./views/TimeView.tsx";
 import { ProgressView } from "./views/ProgressView.tsx";
 import { MemberView } from "./views/MemberView.tsx";
+import { Tour, markTourSeen, tourSeen, type TourTab } from "./views/Tour.tsx";
 import { LangToggle, ThemeButton, UserMenu } from "./views/UserMenu.tsx";
 
 const REPO = "https://github.com/OzSith-Dev/alinear-community";
@@ -189,6 +190,14 @@ function Workspace({ initial, cloud, user, readOnly = false, t, lang, onLang, on
   const [focusTask, setFocusTask] = useState<string | null>(null);
   const [status, setStatus] = useState<SaveStatus>("saved");
 
+  // The tour opens by itself once, for a visitor trying the app without an account on a plan that has conflicts to show.
+  const [tour, setTour] = useState<number | null>(() => (!cloud && !readOnly && !tourSeen() && computed.result.conflicts.length > 0 ? 0 : null));
+  const closeTour = useCallback(() => { markTourSeen(); setTour(null); }, []);
+  const tourTab = useCallback((x: TourTab) => setTab(x), []);
+
+  // On a narrow screen the sections scroll sideways: the one that is open is always brought into view.
+  useEffect(() => { document.querySelector(".top .tabs button.on")?.scrollIntoView({ block: "nearest", inline: "nearest" }); }, [tab]);
+
   // A project can disappear (removed, undo, sample loaded): fall back to the first one.
   const activeProject = plan.input.projects.some((p) => p.id === projectId) ? projectId : plan.input.projects[0]?.id ?? "";
   const overloads = useMemo(() => overloadsOf(plan.input, computed.result.conflicts), [plan.input, computed]);
@@ -294,7 +303,7 @@ function Workspace({ initial, cloud, user, readOnly = false, t, lang, onLang, on
   const back = () => { if (!pending.current && !inFlight.current) onBack(); else void flush().then(onBack); };
 
   return (
-    <div className={`app ${readOnly ? "readonly" : ""}`}>
+    <div className={`app${readOnly ? " readonly" : ""}${user ? "" : " guest"}`}>
       <header className="top">
         <Brand />
         <span className="top-sep" aria-hidden="true" />
@@ -312,10 +321,11 @@ function Workspace({ initial, cloud, user, readOnly = false, t, lang, onLang, on
         <span className="stats">
           {leaves} {t("tasks")} · {plan.input.resources.length} {t("people")} · {t("recalculated")} {computed.elapsedMs < 10 ? computed.elapsedMs.toFixed(1) : Math.round(computed.elapsedMs)} ms
         </span>
+        {!readOnly && <button type="button" className={`icon-btn${tour !== null ? " on" : ""}`} title={t("tourStart")} aria-label={t("tourStart")} onClick={() => (tour === null ? setTour(0) : closeTour())}><Compass size={16} /></button>}
         <button type="button" className="icon-btn" title={t("exportExcel")} aria-label={t("exportExcel")} onClick={() => downloadPlan(plan, computed.result, t)}><FileSpreadsheet size={16} /></button>
         <button type="button" className="icon-btn" disabled={!store.canUndo} title={t("undo")} aria-label={t("undo")} onClick={store.undo}><Undo2 size={16} /></button>
         <button type="button" className="icon-btn" disabled={!store.canRedo} title={t("redo")} aria-label={t("redo")} onClick={store.redo}><Redo2 size={16} /></button>
-        {readOnly ? <span className="badge"><Eye size={12} /> {t("sharedBanner")}</span> : <span className={`save ${status}`} role="status">
+        {readOnly ? <span className="badge"><Eye size={12} /> {t("sharedBanner")}</span> : <span className={`save ${status}`} role="status" title={statusText}>
           {statusText}
           {status === "error" && cloudId && <button type="button" className="link" onClick={() => void flush()}>{t("retry")}</button>}
         </span>}
@@ -342,6 +352,7 @@ function Workspace({ initial, cloud, user, readOnly = false, t, lang, onLang, on
         {tab === "settings" && <SettingsView store={store} t={t} lang={lang} onLang={onLang} share={share} />}
       </main>
       <Footer t={t} />
+      {tour !== null && <Tour t={t} step={tour} onStep={setTour} onTab={tourTab} onClose={closeTour} />}
     </div>
   );
 }
