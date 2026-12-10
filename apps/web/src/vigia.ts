@@ -20,7 +20,7 @@
  */
 
 import {
-  addDays, calendarIntervalsOn, intersectIntervals, resourceIntervalsOn, schedule, splitLocalDateTime, makeLocalDateTime,
+  addDays, calendarIntervalsOn, intersectIntervals, lagRule, resourceIntervalsOn, schedule, splitLocalDateTime, makeLocalDateTime,
   type ScheduleInput, type ScheduleResult, type Task, type TimeInterval,
 } from "@alinear/scheduling";
 import { TENANT, calendarOf, markStart, rebalance, resequence, startKind, type Commitment, type Plan } from "./model.ts";
@@ -328,10 +328,10 @@ const later = (a: string | null, b: string | null): string | null => (a === null
 
 /**
  * The earliest moment each task of a set can start, when that is later than now: a start kept on it (a must or a
- * flexible start, as the forecast keeps both), or a link typed in the plan whose predecessor, as forecast, has not
- * started (start to start) or finished (finish to start) yet. The links of the automatic order are left out, because a
- * way out of Vigía may undo them; so are the delays of a link (a positive one only makes the floor later, so leaving it
- * out never invents a gap) and links that end on a finish.
+ * flexible start: the forecast keeps both, and only a simulation that moves it frees the hours before it), or a link
+ * typed in the plan, finish to start or start to start, from a predecessor as forecast, with its delay applied by the
+ * engine's own rule. Links that touch a section count for each task under it, as in the engine. The links of the
+ * automatic order are left out, because a way out of Vigía may undo them; so are links that end on a finish.
  */
 function startFloors(plan: Plan, fc: Forecast, leaves: string[], now: string): Map<string, string> {
   const inSet = new Set(leaves);
@@ -339,10 +339,19 @@ function startFloors(plan: Plan, fc: Forecast, leaves: string[], now: string): M
   const out = new Map<string, string>();
   const raise = (id: string, at: string | null | undefined): void => { if (at && at > now && at > (out.get(id) ?? "")) out.set(id, at); };
   for (const t of plan.input.tasks) if (inSet.has(t.id)) raise(t.id, t.startNoEarlierThan);
-  for (const d of plan.input.dependencies) {
-    if (!inSet.has(d.successorId) || auto.has(d.id) || d.lagMinutes < 0 || (d.type !== "FS" && d.type !== "SS")) continue;
-    const p = fc.result.tasks[d.predecessorId];
-    raise(d.successorId, d.type === "FS" ? p?.finish : p?.start);
+  const kids = new Map<string, string[]>();
+  for (const t of fc.input.tasks) if (t.parentId) (kids.get(t.parentId) ?? kids.set(t.parentId, []).get(t.parentId)!).push(t.id);
+  const leavesOf = (id: string): string[] => (kids.has(id) ? kids.get(id)!.flatMap(leavesOf) : [id]);
+  const lag = lagRule(fc.input);
+  for (const d of fc.input.dependencies) {
+    if (auto.has(d.id) || (d.type !== "FS" && d.type !== "SS")) continue;
+    const succ = leavesOf(d.successorId).filter((id) => inSet.has(id));
+    if (!succ.length) continue;
+    for (const p of leavesOf(d.predecessorId)) {
+      const at = d.type === "FS" ? fc.result.tasks[p]?.finish : fc.result.tasks[p]?.start;
+      if (!at) continue;
+      for (const id of succ) raise(id, lag(id, d.lagMinutes, at));
+    }
   }
   return out;
 }

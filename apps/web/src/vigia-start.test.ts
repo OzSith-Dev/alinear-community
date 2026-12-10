@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import { addDependency, addPerson, addProfile, addProject, emptyPlan, setProfile, setStart, startKind, type Plan } from "./model.ts";
 import { fill } from "./sample.ts";
 import { applyOption, assess, forecast, protectedIntact, type Assessment } from "./vigia.ts";
+import { gainHolds, gains } from "./vigia-gains.ts";
 import { CASE, reportSlip, vigiaCase } from "./vigia-case.ts";
 
 const H = 60;
@@ -121,5 +122,75 @@ describe("hours before the work can start do not count for it", () => {
     expect(a.status).toBe("at_risk");
     expect(a.gapMinutes).toBe(5 * H);
     expect(a.firstViable).toBe("2027-01-15T15:00");
+  });
+
+  /** Ana's 1 h + 7 h again; «Ajustes» waits for Carla's «Visto bueno legal» through a link with a delay. */
+  function lagged(type: "FS" | "SS", hours: number, lagMinutes: number, carlaStart?: string): { plan: Plan; ana: string } {
+    const { plan, ana } = caseOf("must");
+    setStart(plan, id(plan, "Ajustes"), null);
+    fill(plan, plan.input.projects[0]!.id, [{ name: "Visto bueno legal", hours, people: "Carla" }]);
+    if (carlaStart) setStart(plan, id(plan, "Visto bueno legal"), carlaStart);
+    expect(addDependency(plan, id(plan, "Visto bueno legal"), id(plan, "Ajustes"))).toBeNull();
+    const d = plan.input.dependencies.find((x) => x.successorId === id(plan, "Ajustes"))!;
+    d.type = type;
+    d.lagMinutes = lagMinutes;
+    return { plan, ana };
+  }
+
+  it("VS-07 finish to start with a delay: Carla ends Thursday 14:00, 2 working hours later is 16:00, the gap is 5 h, not 3 h", () => {
+    // 20 h from Tuesday 09:00: the last hour ends at 13:00, the same working moment as 14:00 after lunch.
+    const { plan, ana } = lagged("FS", 20, 2 * H);
+    const fc = forecast(plan, NOW);
+    expect(fc.result.tasks[id(plan, "Visto bueno legal")]!.finish).toBe("2027-01-14T13:00");
+    expect(fc.result.tasks[id(plan, "Ajustes")]!.start).toBe(BLOCK);   // the engine's own rule for the delay
+    const a = open(assess(plan, plan.commitments![0]!, NOW));
+    expect(a.people).toEqual([{ resourceId: ana, needMinutes: 8 * H, freeMinutes: 3 * H, gapMinutes: 5 * H }]);
+    expect(a.firstViable).toBe("2027-01-15T15:00");
+  });
+
+  it("VS-08 start to start with a delay: Carla starts Thursday 09:00, 6 working hours later is 16:00, the gap is 5 h", () => {
+    const { plan, ana } = lagged("SS", 8, 6 * H, "2027-01-14T09:00");
+    expect(forecast(plan, NOW).result.tasks[id(plan, "Ajustes")]!.start).toBe(BLOCK);
+    const a = open(assess(plan, plan.commitments![0]!, NOW));
+    expect(a.people).toEqual([{ resourceId: ana, needMinutes: 8 * H, freeMinutes: 3 * H, gapMinutes: 5 * H }]);
+  });
+
+  it("VS-09 another task takes Friday morning: no date earlier than the calendar allows is put forward", () => {
+    const { plan } = lagged("FS", 20, 2 * H);
+    const q = addProject(plan, "Soporte", "2027-01-11")!;
+    fill(plan, q, [{ name: "Guardia del viernes", hours: 3, people: "Ana" }]);
+    setStart(plan, id(plan, "Guardia del viernes"), "2027-01-15T09:00");
+    const a = open(assess(plan, plan.commitments![0]!, NOW));
+    expect(a.gapMinutes).toBe(5 * H);
+    // The engine, which never levels, still ends «Ajustes» on Friday 15:00, on top of the shift.
+    expect(a.linkedFinish).toBe("2027-01-15T15:00");
+    // 7 h from Thursday 16:00: 2 h on Thursday, Friday 12:00–13:00 and 14:00–16:00 after the shift, then Monday 09:00–11:00.
+    expect(a.firstViable).toBe("2027-01-18T11:00");
+    // Nothing that leaves the rest of the plan as it is promises earlier than that.
+    for (const o of a.options) if (o.kind !== "replan") expect(o.finish >= "2027-01-18T11:00").toBe(true);
+    // Planning Ana again can end it on Friday 15:00 only by pushing the shift back, and it says so.
+    const again = a.options.find((o) => o.kind === "replan");
+    expect(again).toMatchObject({ finish: "2027-01-15T15:00", keepsPromise: false, moves: [{ taskId: id(plan, "Guardia del viernes"), from: "2027-01-15T09:00", to: "2027-01-15T15:00" }] });
+  });
+
+  it("VS-10 a flexible start is kept by the forecast; only a simulation that moves it frees the hours before it", () => {
+    const { plan, ana } = caseOf("must");
+    const ajustes = id(plan, "Ajustes");
+    setStart(plan, ajustes, BLOCK, "flexible");
+    const before = structuredClone(plan);
+    expect(forecast(plan, NOW).result.tasks[ajustes]!.start).toBe(BLOCK);
+    const a = open(assess(plan, plan.commitments![0]!, NOW));
+    expect(a.people).toEqual([{ resourceId: ana, needMinutes: 8 * H, freeMinutes: 3 * H, gapMinutes: 5 * H }]);
+    expect(plan).toEqual(before);                                    // assessing never lifts it
+    // Vigía does not lift it on its own either: with the delivery at risk it suggests no gains for the project.
+    expect(gainHolds(plan, NOW).map((h) => h.reason)).toEqual(["at_risk"]);
+    expect(gains(plan, NOW)).toEqual([]);
+    // An explicit simulation, on a copy, that brings the flexible start forward to Tuesday: then the hours count.
+    const trial = structuredClone(plan);
+    setStart(trial, ajustes, NOW, "flexible");
+    expect(startKind(trial, ajustes)).toBe("flexible");
+    const b = open(assess(trial, trial.commitments![0]!, NOW));
+    expect(b.status).toBe("on_track");
+    expect(b.gapMinutes).toBe(0);
   });
 });
