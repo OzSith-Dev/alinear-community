@@ -125,3 +125,46 @@ otra fecha sin guardar → aprobar → la entrega vuelve a estar en plazo y la m
 3. Entrada directa al caso sin cuenta desde la portada y medición para el video.
 
 **Despliegue.** Ninguno.
+
+## Entrega 3 · 2026-12-09 · Fase 2 (segunda parte): revisión programada y bandeja
+
+**Cambio.**
+
+- `migrations/20261215090000_vigia_alerts.sql`: tabla `vigia_alerts`, a lo más un aviso por compromiso
+  (`unique (plan_id, commitment_id)`), con seguridad por fila: cada cuenta lee y escribe solo los suyos.
+- `apps/web/src/vigia-alerts.ts` (puro, compartido por navegador y servidor):
+  - `alertsFor`: qué aviso merece cada compromiso (en riesgo con salida, sin salida, necesita actualización).
+  - `diffAlerts`: qué escribir para que la bandeja coincida. Distingue noticia nueva (cambia el estado, la fecha o la
+    opción recomendada: vuelve a marcarse como no leído) de cifras que se mueven (se actualizan en silencio).
+- `apps/api/src/server.ts`: `POST /api/vigia/check`. Solo responde al secreto del programador (`x-vigia-key`,
+  variable `VIGIA_CRON_KEY`), lee los planes guardados firmando como el rol del entorno (sin llave almacenada) y
+  escribe cada aviso bajo el dueño de su plan. Los planes de ejemplo usan su reloj; los reales, la hora de Santiago.
+- Navegador: al guardar un plan con compromisos se sincroniza su bandeja; «Mis planificaciones» muestra el panel
+  «Avisos de Vigía» con lo detectado, cuándo y por qué vía, y abre el plan directamente en Vigía.
+- Dependencias nuevas del servidor, anotadas en `docs/dependencies.md`: `@aws-amplifygen3/backend-client-js` 1.0.0
+  y `@aws-sdk/credential-providers` 3.1188.0 (ambas Apache-2.0).
+
+**Pruebas ejecutadas.**
+
+- `npm run typecheck` sin errores; `npm test`: 106 pasan (VA-01 a VA-06: sin aviso en plazo, un aviso con brecha y
+  límite, sin duplicados al repetir, cifras que se mueven no son noticia, cierre de la salida sí lo es, datos
+  faltantes); `npm run test:e2e`: 10 pasan.
+- **Revisión con el navegador cerrado**, contra el backend local (`scripts/vigia-check-local.ts`, 8 de 8): llave
+  incorrecta rechazada; plan en plazo sin aviso; al cambiar solo el plan guardado, la revisión escribe un aviso no
+  leído bajo el dueño, con la brecha de 6 h y el límite; la siguiente ejecución no repite nada; un visitante sin
+  sesión no lee avisos; al aplicar la opción, el aviso desaparece.
+- `aws amplifygen3 local db lint`: sin hallazgos.
+
+**Bloqueo.** No se pudo crear la app separada `alinear-vigia` en Amplify: la cuenta responde «maximum number of
+backends for your account». No quedó nada creado por la CLI. Sí existe el rol `alinear-vigia-preview-amplify`
+(logs, caché y su propio backend), creado antes del intento y hoy sin uso. Por eso tampoco se creó la regla horaria
+de EventBridge: no hay todavía una dirección a la que llamar.
+
+**Pendientes.**
+
+1. Decidir dónde desplegar (ver bloqueo) y crear entonces la llamada horaria.
+2. La bandeja en pantalla y la sincronización al guardar no se han probado contra un backend desplegado, solo la
+   lógica y la revisión del servidor.
+3. Editar el perfil de las personas; entrada directa al caso desde la portada; medición para el video.
+
+**Despliegue.** Ninguno.

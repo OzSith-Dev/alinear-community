@@ -7,7 +7,13 @@
  * owner), builds the notice itself and records it before sending, which is where the daily limits are enforced.
  */
 
+import { timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { createClient } from "@aws-amplifygen3/backend-client-js";
+import { fromNodeProviderChain } from "@aws-sdk/credential-providers";
+import { utcMsToLocal } from "@alinear/scheduling";
+import { isPlan } from "../../web/src/model.ts";
+import { alertsFor, diffAlerts, type StoredAlert } from "../../web/src/vigia-alerts.ts";
 import { SESv2Client, SendEmailCommand } from "@aws-sdk/client-sesv2";
 import { PROMPT_MAX, PROMPT_MIN } from "../../web/src/draft.ts";
 import { draftPlan } from "./ai.ts";
@@ -22,6 +28,10 @@ const DRY = process.env.MAIL_DRY_RUN === "1";
 const AI_MODEL = (process.env.AI_MODEL ?? "").trim();
 const aiReady = BACKEND !== "" && KEY !== "" && /^[\w.:-]{3,120}$/.test(AI_MODEL);
 const ready = BACKEND !== "" && KEY !== "" && validEmail(FROM) && /^https:\/\/[^\s/]+$/.test(SITE);
+
+/** Shared secret of the scheduled check (the caller sends it in x-vigia-key). Without it the check is off. */
+const VIGIA_KEY = (process.env.VIGIA_CRON_KEY ?? "").trim();
+const vigiaReady = BACKEND !== "" && VIGIA_KEY.length >= 24;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -161,9 +171,68 @@ async function draft(req: IncomingMessage, res: ServerResponse): Promise<void> {
   }
 }
 
+/**
+ * Vigía's scheduled check: looks at every saved plan with the browser closed and keeps the inbox in step. It is the
+ * only place where the server reads across accounts, so it answers only to the scheduler's secret, signs to the
+ * backend as this environment's own role (no key is stored) and writes each notice under the owner of its plan.
+ */
+async function vigiaCheck(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  if (!vigiaReady) return send(res, 503, { error: "vigia_off" });
+  const given = Buffer.from(String(req.headers["x-vigia-key"] ?? ""));
+  const want = Buffer.from(VIGIA_KEY);
+  if (given.length !== want.length || !timingSafeEqual(given, want)) return send(res, 401, { error: "not_allowed" });
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const admin = createClient<any>(BACKEND, { awsCredentialsProvider: fromNodeProviderChain() });
+  const plans = await admin.from("plans").select("id, owner_id, doc").limit(1000);
+  const alerts = await admin.from("vigia_alerts").select("plan_id, commitment_id, status, fingerprint, detail").limit(5000);
+  if (plans.error || alerts.error) { console.error("vigia read failed", plans.error?.message, alerts.error?.message); return send(res, 502, { error: "failed" }); }
+
+  const stored = new Map<string, StoredAlert[]>();
+  for (const r of alerts.data as Array<{ plan_id: string; commitment_id: string; status: string; fingerprint: string; detail: unknown }>) {
+    (stored.get(r.plan_id) ?? stored.set(r.plan_id, []).get(r.plan_id)!).push({ commitmentId: r.commitment_id, status: r.status, fingerprint: r.fingerprint, detail: r.detail });
+  }
+  const clock = utcMsToLocal(Date.now(), "America/Santiago");
+  const total = { plans: 0, watched: 0, inserted: 0, renewed: 0, refreshed: 0, removed: 0, failed: 0 };
+  for (const row of plans.data as Array<{ id: string; owner_id: string; doc: unknown }>) {
+    total.plans++;
+    const had = stored.get(row.id) ?? [];
+    if (!isPlan(row.doc)) continue;
+    if (!row.doc.commitments?.length && !had.length) continue;
+    total.watched++;
+    try {
+      // An example plan carries its own clock; a real one is looked at now, in the plan's time zone.
+      const c = diffAlerts(had, alertsFor(row.doc, row.doc.demoNow ?? clock));
+      const stamp = new Date().toISOString();
+      for (const a of c.insert) {
+        const r = await admin.from("vigia_alerts").insert({ plan_id: row.id, owner_id: row.owner_id, commitment_id: a.commitmentId, status: a.status, fingerprint: a.fingerprint, detail: a.detail, source: "schedule" });
+        if (r.error) total.failed++; else total.inserted++;
+      }
+      for (const a of c.renew) {
+        const r = await admin.from("vigia_alerts").update({ status: a.status, fingerprint: a.fingerprint, detail: a.detail, source: "schedule", updated_at: stamp, seen_at: null }).eq("plan_id", row.id).eq("commitment_id", a.commitmentId);
+        if (r.error) total.failed++; else total.renewed++;
+      }
+      for (const a of c.refresh) {
+        const r = await admin.from("vigia_alerts").update({ detail: a.detail }).eq("plan_id", row.id).eq("commitment_id", a.commitmentId);
+        if (r.error) total.failed++; else total.refreshed++;
+      }
+      for (const id of c.remove) {
+        const r = await admin.from("vigia_alerts").delete().eq("plan_id", row.id).eq("commitment_id", id);
+        if (r.error) total.failed++; else total.removed++;
+      }
+    } catch (e) { total.failed++; console.error("vigia plan failed", row.id, (e as Error).message); }
+  }
+  console.log("vigia check", JSON.stringify(total));
+  send(res, total.failed ? 207 : 200, total);
+}
+
 const server = createServer((req, res) => {
   const path = (req.url ?? "").split("?")[0];
-  if (req.method === "GET" && path === "/api/health") return send(res, 200, { mail: ready, ai: aiReady });
+  if (req.method === "GET" && path === "/api/health") return send(res, 200, { mail: ready, ai: aiReady, vigia: vigiaReady });
+  if (req.method === "POST" && path === "/api/vigia/check") {
+    vigiaCheck(req, res).catch((e: unknown) => { console.error("vigia check failed", e); if (!res.headersSent) send(res, 500, { error: "failed" }); });
+    return;
+  }
   if (req.method === "POST" && path === "/api/draft") {
     draft(req, res).catch((e: unknown) => { console.error("draft failed", e); if (!res.headersSent) send(res, 500, { error: "failed" }); });
     return;

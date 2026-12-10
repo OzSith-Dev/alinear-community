@@ -9,6 +9,7 @@ import type { Key } from "./i18n.ts";
 import { sanitizeDraft, type Draft } from "./draft.ts";
 import { describeSave, readChanges, readSnapshot, type HistoryEvent } from "./history.ts";
 import { isPlan, type Plan } from "./model.ts";
+import { alertsFor, diffAlerts, type AlertDetail, type AlertStatus } from "./vigia-alerts.ts";
 
 const url: string = import.meta.env.AMPLIFY_BACKEND_URL ?? "";
 const key: string = import.meta.env.AMPLIFY_BACKEND_PUBLISHABLE_KEY ?? "";
@@ -288,4 +289,39 @@ export async function renamePlan(id: string, name: string, actor: string): Promi
   const e = describeSave(cur.plan, next);
   if (e) await addEvent(id, actor, e).catch(() => false);
   return true;
+}
+
+// ------------------------------------------------------------------ Vigía's inbox
+
+export interface Alert { planId: string; commitmentId: string; status: AlertStatus; detail: AlertDetail; source: "change" | "schedule"; firstSeen: string; updatedAt: string; seen: boolean }
+interface AlertRow { plan_id: string; commitment_id: string; status: AlertStatus; fingerprint: string; detail: AlertDetail; source: "change" | "schedule"; first_seen: string; updated_at: string; seen_at: string | null }
+
+/** The notices of the account, newest first. */
+export async function listAlerts(): Promise<Alert[] | null> {
+  const { data, error } = await backend().from("vigia_alerts").select("plan_id, commitment_id, status, fingerprint, detail, source, first_seen, updated_at, seen_at").order("updated_at", { ascending: false });
+  if (error) return null;
+  return (data as AlertRow[]).map((r) => ({ planId: r.plan_id, commitmentId: r.commitment_id, status: r.status, detail: r.detail, source: r.source, firstSeen: r.first_seen, updatedAt: r.updated_at, seen: r.seen_at !== null }));
+}
+
+/** Brings the inbox of a plan in step with the plan just saved. Best effort: the scheduled check does the same. */
+export async function syncAlerts(planId: string, plan: Plan, now: string): Promise<boolean> {
+  const { data, error } = await backend().from("vigia_alerts").select("commitment_id, status, fingerprint, detail").eq("plan_id", planId);
+  if (error) return false;
+  const stored = (data as Array<{ commitment_id: string; status: string; fingerprint: string; detail: unknown }>).map((r) => ({ commitmentId: r.commitment_id, status: r.status, fingerprint: r.fingerprint, detail: r.detail }));
+  if (!stored.length && !plan.commitments?.length) return true;
+  const c = diffAlerts(stored, alertsFor(plan, now));
+  let ok = true;
+  const stamp = new Date().toISOString();
+  const at = () => backend().from("vigia_alerts");
+  // Whoever is looking at the plan while it changes has seen the news: notices written here are born read.
+  for (const a of c.insert) { const r = await at().insert({ plan_id: planId, commitment_id: a.commitmentId, status: a.status, fingerprint: a.fingerprint, detail: a.detail, source: "change", seen_at: stamp }); if (r.error) ok = false; }
+  for (const a of c.renew) { const r = await at().update({ status: a.status, fingerprint: a.fingerprint, detail: a.detail, source: "change", updated_at: stamp, seen_at: stamp }).eq("plan_id", planId).eq("commitment_id", a.commitmentId); if (r.error) ok = false; }
+  for (const a of c.refresh) { const r = await at().update({ detail: a.detail }).eq("plan_id", planId).eq("commitment_id", a.commitmentId); if (r.error) ok = false; }
+  for (const id of c.remove) { const r = await at().delete().eq("plan_id", planId).eq("commitment_id", id); if (r.error) ok = false; }
+  return ok;
+}
+
+/** Marks the notices of a plan as read, when its owner opens it. */
+export async function markAlertsSeen(planId: string): Promise<void> {
+  await backend().from("vigia_alerts").update({ seen_at: new Date().toISOString() }).eq("plan_id", planId).is("seen_at", null);
 }

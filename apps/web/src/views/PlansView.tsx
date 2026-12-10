@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Clock, FilePlus2, FolderKanban, FolderOpen, Gauge, LayoutDashboard, Plus, Sparkles, Trash2, TriangleAlert, Upload, UserX } from "lucide-react";
-import { MAX_PLANS, aiAvailable, createPlan, deletePlan, listPlansWithDocs, renamePlan, type PlanInfo } from "../cloud.ts";
+import { BellRing, Clock, FilePlus2, FolderKanban, FolderOpen, Gauge, LayoutDashboard, Plus, Sparkles, Trash2, TriangleAlert, Upload, UserX } from "lucide-react";
+import { MAX_PLANS, aiAvailable, createPlan, deletePlan, listAlerts, listPlansWithDocs, renamePlan, type Alert, type PlanInfo } from "../cloud.ts";
 import { shortDate, type Key, type Lang, type T } from "../i18n.ts";
 import { emptyPlan, hoursText, isPlan, planStats, type Plan, type PlanStats } from "../model.ts";
 import { samplePlan } from "../sample.ts";
@@ -8,12 +8,13 @@ import { loadLocalPlan } from "../store.ts";
 import { todayLocal } from "../timeline.ts";
 import { DraftDialog } from "./DraftDialog.tsx";
 import { EditableName } from "./EditableName.tsx";
+import { whenText } from "./VigiaView.tsx";
 
 type Entry = PlanInfo & { stats: PlanStats | null };
 const TONES = ["teal", "violet", "amber"] as const;
 
 /** The plans of the signed-in account with their figures: open, create (empty, sample or from this browser), delete. */
-export function PlansView({ t, lang, actor, onOpen }: { t: T; lang: Lang; actor: string; onOpen: (id: string) => void }) {
+export function PlansView({ t, lang, actor, onOpen }: { t: T; lang: Lang; actor: string; onOpen: (id: string, vigia?: boolean) => void }) {
   const [plans, setPlans] = useState<Entry[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<Key | null>(null);
@@ -29,6 +30,8 @@ export function PlansView({ t, lang, actor, onOpen }: { t: T; lang: Lang; actor:
     setPlans(list.map(({ plan, ...info }) => ({ ...info, stats: plan ? planStats(plan) : null })));
   }, []);
   useEffect(() => { void refresh(); }, [refresh]);
+  const [alerts, setAlerts] = useState<Alert[]>([]);
+  useEffect(() => { let on = true; void listAlerts().then((l) => { if (on && l) setAlerts(l); }).catch(() => undefined); return () => { on = false; }; }, []);
 
   const create = async (plan: Plan) => {
     setBusy(true); setError(null);
@@ -88,6 +91,33 @@ export function PlansView({ t, lang, actor, onOpen }: { t: T; lang: Lang; actor:
         <div className={`kpi ${total.conflicts ? "red" : "slate"}`}><span className="kpi-icon"><TriangleAlert size={18} /></span><div><span className="kpi-label">{t("kpiConflicts")}</span><strong>{total.conflicts}</strong><span className="kpi-sub">{t("kpiConflictsSub")}</span></div></div>
         <div className={`kpi ${total.unassigned ? "amber" : "slate"}`}><span className="kpi-icon"><UserX size={18} /></span><div><span className="kpi-label">{t("kpiUnassigned")}</span><strong>{total.unassigned}</strong><span className="kpi-sub">{t("kpiUnassignedSub")}</span></div></div>
       </div>
+
+      {alerts.length > 0 && (
+        <section className="panel inbox">
+          <div className="panel-head"><h3><BellRing size={16} /> {t("inboxTitle")}</h3><span className="small">{t("inboxLead")}</span></div>
+          <ul>
+            {alerts.map((a) => {
+              const plan = plans?.find((p) => p.id === a.planId);
+              const d = a.detail;
+              return (
+                <li key={`${a.planId}:${a.commitmentId}`} className={a.status}>
+                  <div>
+                    <span className="vg-kicker">{a.status === "at_risk" ? t("vgStillInTime") : a.status === "no_way" ? t("vgNoWayOut") : t("vgAsk")}{!a.seen && <span className="pill warn">{t("inboxNew")}</span>}</span>
+                    <strong>{d.name}</strong>
+                    <span className="small">{plan?.name ?? "—"} · {t("vgPromised")}: {whenText(lang, d.promised)}</span>
+                    <span>
+                      {a.status === "needs_update" ? `${t("vgNeedsUpdate")}: ${d.tasks.join(", ")}`
+                        : <>{d.gapMinutes > 0 && t("inboxGap", { hours: hoursText(d.gapMinutes) })}{d.option && d.decideBy ? ` ${t("inboxOption", { task: d.option.task, to: d.option.to, date: whenText(lang, d.decideBy) })}` : d.firstViable ? ` ${t("vgFirstViable", { date: whenText(lang, d.firstViable) })}` : ""}</>}
+                    </span>
+                    <span className="small muted">{a.source === "schedule" ? t("inboxBySchedule") : t("inboxByChange")} · {when(a.firstSeen)}</span>
+                  </div>
+                  <button type="button" className="btn primary" onClick={() => onOpen(a.planId, true)}>{t("inboxOpen")}</button>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
 
       <section className="panel">
         <div className="panel-head"><h3>{t("planList")}</h3><span className="small">{count} / {MAX_PLANS}</span></div>
