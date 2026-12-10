@@ -25,8 +25,12 @@ all the projects of the plan. It never moves your plan on its own. You decide.
   work, and the ways out: who could take which task, or who with the same profile could be added to take the hours
   that are missing, and the last moment that still saves the date. It can also plan the work of whoever is short
   again, one task after another: what waits for them follows, and it shows which promised dates and which project
-  ends move, and to when. Apart from the warnings, Vigía suggests how to deliver sooner: a free person with the
-  profile of a task, and how much earlier the project would end with them on it.
+  ends move, and to when. Apart from the warnings, Vigía suggests how to deliver sooner and compares two
+  ways for each project: add a free person with the profile of a task, or start earlier, with the same team, work
+  that waits for a date (links between tasks are never loosened). Each shows the end before and after, the time
+  gained, who and what changes and what it does to other promised dates; on the same day, the one that asks for
+  fewer extra hours is recommended. Nothing is suggested that overloads anyone on any day, touches a protected
+  commitment or puts a kept date at risk. See [docs/vigia-deliver-sooner.md](docs/vigia-deliver-sooner.md).
   Commitments marked as protected are never moved by an option. "Can I promise this date?" answers on a copy of the
   plan and saves nothing. Approving an option checks the plan again before changing it. With an account, the same
   check runs every hour with the browser closed and leaves a notice in "My plans", once per piece of news.
@@ -168,6 +172,7 @@ npm run dev:api      # the mail server on http://127.0.0.1:3001 (MAIL_DRY_RUN=1 
 npm run test:e2e     # browser tests of the built app (once: npx playwright install chromium)
 npm run demo:engine  # the engine on its acceptance cases, in the terminal
 npm run demo:vigia   # Vigía on its worked case: the gap, the ways out and the last moment to decide
+npm run demo:gains   # Vigía's suggestions to deliver sooner on their worked case: add a person or reorder
 ```
 
 Without a backend the app runs in local mode, which is the full product minus accounts. To run with the backend

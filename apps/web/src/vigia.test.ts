@@ -164,7 +164,7 @@ describe("Vigía: two projects, one team", () => {
   it("VG-19 a free person with the profile of a task is suggested for it, with the date the project would end on", () => {
     const { plan, ids } = vigiaCase();
     const frozen = JSON.stringify(plan);
-    const found = gains(plan, CASE.now);
+    const found = gains(plan, CASE.now).filter((x) => x.kind === "add");
     expect(JSON.stringify(plan)).toBe(frozen);
     const g = found.find((x) => x.taskId === ids.acceptance)!;
     expect(g).toMatchObject({ resourceId: ids.beto });
@@ -192,7 +192,7 @@ describe("Vigía: two projects, one team", () => {
     expect(gains(bare, CASE.now)).toEqual([]);
     const away = structuredClone(plan);
     addAbsence(away, ids.beto, "2027-01-11", "2027-01-29");
-    expect(gains(away, CASE.now).some((x) => x.resourceId === ids.beto)).toBe(false);
+    expect(gains(away, CASE.now).some((x) => x.kind === "add" && x.resourceId === ids.beto)).toBe(false);
   });
 
   it("VG-08 simulating an option never changes the plan, and applying it closes the gap", () => {

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { gainsCase } from "../apps/web/src/vigia-gains-case.ts";
 
 const names = (page: Page) => page.locator(".grid-row:not(.add) .c-name input").evaluateAll((els) => els.map((e) => (e as HTMLInputElement).value));
 
@@ -237,6 +238,36 @@ test("Vigía plans a person's work again and suggests who to add to end sooner",
   await gain.getByRole("button", { name: "Add" }).click();
   await expect(page.locator(".notice")).toContainText("Added");
   await expect(page.locator(".vg-gains .solution")).not.toHaveCount(before);
+});
+
+test("Vigía compares adding a person with starting earlier with the same team, and recommends the one that asks for less", async ({ page }) => {
+  // The worked case, as a plan kept in this browser: A ends on Friday, B's inventory is protected.
+  await page.addInitScript((plan) => { if (!localStorage.getItem("alinear-community-plan-v1")) localStorage.setItem("alinear-community-plan-v1", plan); }, JSON.stringify(gainsCase("en").plan));
+  await page.goto("/");
+  const enter = page.getByRole("button", { name: "Try it now, no account" }).first();
+  if (await enter.isVisible().catch(() => false)) await enter.click();
+  await page.locator(".top .tabs button", { hasText: "Vigía" }).click();
+  const options = page.locator(".vg-gains .solution");
+  await expect(page.locator(".vg-gains h4")).toContainText("Customer portal · ends today on Fri 15 Jan, 16:00");
+  await expect(options).toHaveCount(2);
+  const again = options.nth(0), more = options.nth(1);
+  await expect(again).toContainText("Same team: start «Build» earlier");
+  await expect(again).toContainText("would end on Thu 14 Jan, 16:00 instead of Fri 15 Jan, 16:00");
+  await expect(again).toContainText("“Build” (Ana Rojas) starts on Tue 12 Jan, 09:00 instead of Wed 13 Jan, 09:00");
+  await expect(again).toContainText("Asks nobody else for hours");
+  await expect(again).toContainText("Recommended: same day, with fewer extra hours");
+  await expect(again).toContainText("Not moved: Inventory (Tue 12 Jan, 18:00)");
+  await expect(more).toContainText("Add Beto Díaz to “Build”");
+  await expect(more).toContainText("would end on Thu 14 Jan, 12:00");
+  await expect(more).toContainText("Asks Beto Díaz for 11 h");
+  await expect(more).not.toContainText("Recommended");
+  // Nothing changed so far; applying the recommended one is the lead's own click, and it can be undone.
+  await again.getByRole("button", { name: "Bring forward" }).click();
+  await expect(page.locator(".notice")).toContainText("Brought forward");
+  // Beto is busy on Tuesday, so with the build started then there is nothing left to gain.
+  await expect(page.locator(".vg-gains")).toContainText("Today nothing would end a project sooner");
+  await expect(page.locator(".vg-card")).toHaveCount(2);
+  await expect(page.locator(".vg-card").nth(1)).toContainText("On track");
 });
 
 test("Vigía warns while there is still a way out, and approving it leaves the protected commitment alone", async ({ page }) => {

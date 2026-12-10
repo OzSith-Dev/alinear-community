@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { ArrowRight, CalendarCheck, CalendarClock, Rocket, CircleCheck, CircleHelp, Clock, Lock, ShieldCheck, Telescope, Trash2, TriangleAlert, UserRoundCog, UserRoundPlus } from "lucide-react";
+import { ArrowRight, CalendarCheck, CalendarClock, ListRestart, Rocket, CircleCheck, CircleHelp, Clock, Lock, ShieldCheck, Telescope, Trash2, TriangleAlert, UserRoundCog, UserRoundPlus } from "lucide-react";
 import { type Lang, type T } from "../i18n.ts";
 import { addCommitment, hoursText, parseHours, removeCommitment, rowsOf, setRemaining, type Commitment, type Plan } from "../model.ts";
 import type { PlanStore } from "../store.ts";
@@ -43,7 +43,7 @@ export function VigiaView({ store, t, lang, onGoTo }: { store: PlanStore; t: T; 
   const addGain = (g: Gain) => {
     let ok = false;
     apply((d) => { ok = applyGain(d, g, now); if (!ok) return false; });
-    setNotice(ok ? t("vgGainApplied") : t("vgChanged"));
+    setNotice(ok ? t(g.kind === "add" ? "vgGainApplied" : "vgGainMoved") : t("vgChanged"));
   };
   /** "3 h" within a day, "2 days" beyond: how much sooner a project would end. */
   const gainText = (from: string, to: string): string => {
@@ -207,20 +207,36 @@ export function VigiaView({ store, t, lang, onGoTo }: { store: PlanStore; t: T; 
           <div className="panel-head"><h3><Rocket size={16} /> {t("vgGainsTitle")}</h3></div>
           <p className="small">{t("vgGainsLead")}</p>
           {better.length === 0 && <p className="small vg-none">{t("vgGainsEmpty")}</p>}
-          <div className="vg-options">
-            {better.map((g) => {
-              const others = plan.input.assignments.filter((x) => x.taskId === g.taskId).map((x) => person.get(x.resourceId) ?? "?");
-              return (
-                <div key={`${g.taskId}|${g.resourceId}`} className="solution" data-gain={g.taskId}>
-                  <div>
-                    <strong><UserRoundPlus size={14} /> {t("vgGain", { person: person.get(g.resourceId) ?? "?", task: task.get(g.taskId)?.name ?? "—" })}</strong>
-                    <span className="small block">{t("vgGainSub", { project: project.get(g.projectId) ?? "—", from: whenText(lang, g.from), to: whenText(lang, g.to), gain: gainText(g.from, g.to) })}{others.length ? ` ${t("vgGainWith", { people: others.join(", ") })}.` : ""}</span>
+          {plan.input.projects.filter((p) => better.some((g) => g.projectId === p.id)).map((p) => {
+            const mine = better.filter((g) => g.projectId === p.id);
+            return (
+              <div key={p.id} className="vg-options" data-gains={p.id}>
+                <h4>{t("vgGainsProject", { project: p.name, date: whenText(lang, mine[0]!.from) })}</h4>
+                {mine.map((g) => (
+                  <div key={g.kind === "add" ? `${g.taskId}|${g.resourceId}` : "reorder"} className="solution" data-gain={g.kind}>
+                    <div>
+                      <strong>{g.kind === "add" ? <UserRoundPlus size={14} /> : <ListRestart size={14} />} {g.kind === "add"
+                        ? t("vgGain", { person: person.get(g.resourceId) ?? "?", task: task.get(g.taskId)?.name ?? "—" })
+                        : t("vgGainReorder", { tasks: g.moves.map((m) => `«${task.get(m.taskId)?.name ?? "—"}»`).join(", ") })}</strong>
+                      <span className="small block">{t("vgGainSub", { to: whenText(lang, g.to), from: whenText(lang, g.from), gain: gainText(g.from, g.to) })}</span>
+                      <ul className="vg-moves small">
+                        {g.kind === "add"
+                          ? <li>{t("vgGainAsks", { hours: hoursText(g.addedMinutes), person: person.get(g.resourceId) ?? "?", people: plan.input.assignments.filter((x) => x.taskId === g.taskId).map((x) => person.get(x.resourceId) ?? "?").join(", ") })}</li>
+                          : <>
+                              {g.moves.map((m) => <li key={m.taskId}>{t("vgGainMove", { task: task.get(m.taskId)?.name ?? "—", people: m.resourceIds.map((id) => person.get(id) ?? "?").join(", "), to: whenText(lang, m.to), from: whenText(lang, m.from) })}</li>)}
+                              <li>{t("vgGainSameTeam")}</li>
+                            </>}
+                        {g.impacts.map((x) => { const k = commitments.find((y) => y.id === x.commitmentId); return k && x.to ? <li key={x.commitmentId}>{t("vgGainImpact", { name: task.get(k.taskId)?.name ?? k.name, promised: whenText(lang, k.promised), to: whenText(lang, x.to) })}</li> : null; })}
+                        {g.protectedIds.length > 0 && <li><ShieldCheck size={12} /> {t("vgKept")}: {g.protectedIds.map((id) => { const k = commitments.find((x) => x.id === id); return k ? `${task.get(k.taskId)?.name ?? k.name} (${whenText(lang, k.promised)})` : ""; }).join(" · ")}</li>}
+                      </ul>
+                      {g.recommended && <span className="pill ok">{t("vgRecommended")}: {t(g.recommended === "sooner" ? "vgWhySooner" : g.recommended === "capacity" ? "vgWhyCapacity" : "vgWhyChanges")}</span>}
+                    </div>
+                    <button type="button" className={`btn edit-only${g.recommended ? " primary" : ""}`} onClick={() => addGain(g)}>{t(g.kind === "add" ? "vgGainAdd" : "vgGainBring")}</button>
                   </div>
-                  <button type="button" className="btn edit-only" onClick={() => addGain(g)}>{t("vgGainAdd")}</button>
-                </div>
-              );
-            })}
-          </div>
+                ))}
+              </div>
+            );
+          })}
         </section>
       )}
 
