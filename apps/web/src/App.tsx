@@ -23,7 +23,7 @@ import { MemberView } from "./views/MemberView.tsx";
 import { EditableName } from "./views/EditableName.tsx";
 import { HistoryPanel } from "./views/HistoryPanel.tsx";
 import { VigiaView } from "./views/VigiaView.tsx";
-import { runInWorker, useVigiaJob } from "./vigia-client.ts";
+import { latestWins, runInWorker, useVigiaJob } from "./vigia-client.ts";
 import type { VigiaScreen } from "./vigia-work.ts";
 import { Tour, markTourSeen, tourSeen, type TourTab } from "./views/Tour.tsx";
 import { LangToggle, ThemeButton, UserMenu } from "./views/UserMenu.tsx";
@@ -237,6 +237,9 @@ function Workspace({ initial, cloud, user, readOnly = false, startTab = "plan", 
   const pending = useRef<Plan | null>(null);
   const inFlight = useRef(false);
   const lastSaved = useRef(initial);
+  // The notices written after each save: only those of the last plan saved, whatever order the answers arrive in.
+  const alertsWriter = useRef<ReturnType<typeof latestWins> | null>(null);
+  alertsWriter.current ??= latestWins();
   const cloudId = cloud?.id ?? null;
   const share = useMemo(() => ({
     available: cloudId !== null, token: shareToken,
@@ -283,7 +286,11 @@ function Workspace({ initial, cloud, user, readOnly = false, startTab = "plan", 
     if (doc.commitments?.length || entry?.changes.some((c) => c.k === "commitment_removed")) {
       const at = doc.demoNow ?? `${todayLocal()}T${new Date().toTimeString().slice(0, 5)}`;
       // Worked out in a worker, so a large plan does not freeze the screen after each save.
-      void runInWorker({ kind: "screen", plan: doc, now: at }).then((r) => (r.kind === "screen" ? syncAlerts(cloudId, r.alerts) : false)).catch(() => false);
+      // Two saves in a row can answer in reverse order: the older answer is dropped and never written over the newer.
+      void alertsWriter.current!(
+        (signal) => runInWorker({ kind: "screen", plan: doc, now: at }, signal),
+        (r) => (r.kind === "screen" ? syncAlerts(cloudId, r.alerts) : Promise.resolve(false)),
+      );
     }
     if (pending.current) void flush(); else setStatus("saved");
   }, [cloudId, actor]);

@@ -34,28 +34,46 @@ export function runInWorker(job: VigiaJob, signal?: AbortSignal): Promise<VigiaR
 }
 
 /**
- * Pure rule of which answer counts: the one for the latest request, and only for the plan object and clock it was
- * asked about. Exported for tests.
+ * Whether an answer was worked out for exactly this request: the same plan version (plans are never changed in place,
+ * so the object is the version), the same clock and, for "can I promise", the same task and the same date. Anything
+ * else is an answer to another question. Exported for tests.
  */
-export function isCurrent<T extends { now: string }>(answer: { forPlan: Plan; result: T } | null, plan: Plan, now: string): answer is { forPlan: Plan; result: T } {
-  return !!answer && answer.forPlan === plan && answer.result.now === now;
+export function sameJob(a: VigiaJob | null | undefined, b: VigiaJob | null | undefined): boolean {
+  if (!a || !b || a.kind !== b.kind || a.plan !== b.plan || a.now !== b.now) return false;
+  if (a.kind === "ask" && b.kind === "ask") return a.taskId === b.taskId && a.promised === b.promised;
+  return true;
+}
+
+/** Pure rule of which answer counts: one for the request now on screen, and no other. Exported for tests. */
+export function isCurrent<T>(answer: Answer<T> | null, job: VigiaJob | null): answer is Answer<T> {
+  return !!answer && sameJob(answer.forJob, job);
+}
+
+export interface Answer<T> {
+  /** The request it answers. */
+  forJob: VigiaJob;
+  /** Its plan, kept apart for convenience. */
+  forPlan: Plan;
+  result: T;
 }
 
 export interface VigiaState<T> {
-  /** The last answer received, which may belong to an older plan while a new one is being worked out. */
-  answer: { forPlan: Plan; result: T } | null;
-  /** True while the answer shown is not for this plan and clock. */
+  /** The last answer received, which may belong to an older request while a new one is being worked out. */
+  answer: Answer<T> | null;
+  /** The answer, only when it is for the request now on screen. */
+  current: Answer<T> | null;
+  /** True while there is a request and no answer for it. */
   pending: boolean;
   error: string | null;
 }
 
 /**
- * The answer of a job for `plan` at `now`, worked out in a worker. `job` is rebuilt by the caller; `key` says when
- * it changed (the plan object, the clock and anything else it depends on). Null asks for nothing.
+ * The answer of a job, worked out in a worker. `job` is rebuilt by the caller; `deps` say when it changed (the plan
+ * object, the clock and anything else it depends on). Null asks for nothing.
  */
 export function useVigiaJob<T extends VigiaResult>(job: VigiaJob | null, deps: unknown[], delay = 150): VigiaState<T> {
-  const [answer, setAnswer] = useState<{ forPlan: Plan; result: T } | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [answer, setAnswer] = useState<Answer<T> | null>(null);
+  const [error, setError] = useState<{ forJob: VigiaJob; message: string } | null>(null);
   const latest = useRef(0);
   useEffect(() => {
     if (!job) return;
@@ -66,11 +84,38 @@ export function useVigiaJob<T extends VigiaResult>(job: VigiaJob | null, deps: u
       runInWorker(job, ctrl.signal).then((result) => {
         if (ticket !== latest.current) return;
         setError(null);
-        setAnswer({ forPlan: job.plan, result: result as T });
-      }, (e: Error) => { if (e.name !== "AbortError" && ticket === latest.current) setError(e.message); });
+        setAnswer({ forJob: job, forPlan: job.plan, result: result as T });
+      }, (e: Error) => { if (e.name !== "AbortError" && ticket === latest.current) setError({ forJob: job, message: e.message }); });
     }, delay);
     return () => { clearTimeout(h); ctrl.abort(); };
   }, deps);  // eslint-disable-line react-hooks/exhaustive-deps
-  const pending = !!job && !(answer && answer.forPlan === job.plan && answer.result.now === job.now);
-  return { answer, pending, error };
+  const current = isCurrent(answer, job) ? answer : null;
+  return { answer, current, pending: !!job && !current, error: error && sameJob(error.forJob, job) ? error.message : null };
+}
+
+/**
+ * Keeps writes in the order of the requests, not in the order the answers arrive. Each call computes something (in a
+ * worker) and writes it; when a newer call has started, an older answer is dropped, even if it arrives last, and
+ * writes never overlap, so a slow older write cannot land on top of a newer one. Used for the notices written after
+ * each save: they must always be those of the last plan saved.
+ */
+export function latestWins() {
+  let latest = 0;
+  let chain: Promise<unknown> = Promise.resolve();
+  let ctrl: AbortController | null = null;
+  return function run<T>(compute: (signal: AbortSignal) => Promise<T>, write: (value: T) => Promise<unknown>): Promise<"written" | "stale" | "failed"> {
+    const ticket = ++latest;
+    ctrl?.abort();   // its answer could not be used anyway
+    const mine = (ctrl = new AbortController());
+    return compute(mine.signal).then((value) => {
+      if (ticket !== latest) return "stale" as const;
+      const turn = chain.then(async () => {
+        if (ticket !== latest) return "stale" as const;   // a newer one arrived while waiting for its turn
+        await write(value);
+        return "written" as const;
+      });
+      chain = turn.catch(() => undefined);
+      return turn.catch(() => "failed" as const);
+    }, () => (ticket !== latest ? "stale" as const : "failed" as const));
+  };
 }

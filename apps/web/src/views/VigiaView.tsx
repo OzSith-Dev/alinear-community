@@ -73,7 +73,9 @@ export function VigiaView({ store, vigia, now, t, lang, onGoTo }: { store: PlanS
   const askId = targets.some((x) => x.id === askTask) ? askTask : "";
   const askReady = !!askId && /^\d{4}-\d{2}-\d{2}$/.test(askDate);
   const askJob = useVigiaJob<VigiaAsk>(askReady ? { kind: "ask", plan, taskId: askId, promised: endOfDay(plan, askDate), now } : null, [plan, askId, askDate, now], 50);
-  const asked = askReady && askJob.answer && !askJob.pending ? askJob.answer.result.assessment : null;
+  // An answer only counts for the plan version, clock, task and date it was worked out for: anything else waits.
+  const askAnswer = askReady ? askJob.current : null;
+  const asked = askAnswer ? askAnswer.result.assessment : null;
 
   const approve = (c: Commitment, option: Option) => {
     const done = { how: "gone" as ReturnType<typeof approveOn> };
@@ -347,12 +349,21 @@ export function VigiaView({ store, vigia, now, t, lang, onGoTo }: { store: PlanS
           <input type="date" className="cell boxed" aria-label={t("vgAskDate")} value={askDate} min={today} onChange={(e) => setAskDate(e.target.value)} />
           <label className="check"><input type="checkbox" checked={askProtected} onChange={(e) => setAskProtected(e.target.checked)} /> {t("vgProtectedLabel")}</label>
         </div>
-        {asked && (
-          <div className={`vg-answer ${asked.status}`}>
-            {verdict(asked, endOfDay(plan, askDate))}
+        {askReady && !asked && (
+          <div className="vg-answer working" data-ask="working" aria-busy="true">
+            <p className="vg-line small"><Clock size={14} /> {askJob.error ? t("vgWorkError") : t("vgAskWorking")}</p>
+            <button type="button" className="btn" disabled>{t("vgPromise")}</button>
+          </div>
+        )}
+        {asked && askAnswer && askAnswer.forJob.kind === "ask" && (
+          <div className={`vg-answer ${asked.status}`} data-ask="ready">
+            {verdict(asked, askAnswer.forJob.promised)}
             {asked.status === "at_risk" && asked.firstViable && <p className="small"><ArrowRight size={12} /> {t("vgFirstViable", { date: whenText(lang, asked.firstViable) })}</p>}
             <button type="button" className={`btn${asked.status === "on_track" ? " primary" : ""}`} onClick={() => {
-              apply((d) => { if (!addCommitment(d, askId, endOfDay(d, askDate), askProtected)) return false; });
+              // What is promised is exactly what was answered: that task, that date.
+              const q = askAnswer.forJob;
+              if (q.kind !== "ask") return;
+              apply((d) => { if (!addCommitment(d, q.taskId, q.promised, askProtected)) return false; });
               setAskTask(""); setAskDate(""); setAskProtected(false);
             }}>{asked.status === "on_track" ? t("vgPromise") : t("vgPromiseAnyway")}</button>
           </div>
