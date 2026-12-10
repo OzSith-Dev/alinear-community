@@ -23,7 +23,7 @@ import {
   addDays, calendarIntervalsOn, intersectIntervals, resourceIntervalsOn, schedule, splitLocalDateTime, makeLocalDateTime,
   type ScheduleInput, type ScheduleResult, type Task, type TimeInterval,
 } from "@alinear/scheduling";
-import { calendarOf, type Commitment, type Plan } from "./model.ts";
+import { TENANT, calendarOf, type Commitment, type Plan } from "./model.ts";
 
 // ------------------------------------------------------------------ what is left to do
 
@@ -235,7 +235,27 @@ export type Option =
   /** Keep the plan as it is and tell the client the first date that works. */
   | { kind: "accept_date"; finish: string; keepsPromise: false }
   /** Hand one task over to a person who can do it and has the time. `decideBy` is the last moment it still works. */
-  | { kind: "reassign"; taskId: string; fromId: string; toId: string; minutes: number; started: boolean; decideBy: string; finish: string; keepsPromise: true };
+  | { kind: "reassign"; taskId: string; fromId: string; toId: string; minutes: number; started: boolean; decideBy: string; finish: string; keepsPromise: true }
+  /**
+   * Add a person who can do the work, to take `minutes` of what is left from the one who is short: whole tasks
+   * (`all`) and, where needed, part of one. It may keep the promised date or only bring the end closer (`finish`),
+   * when the helper has less time than the gap.
+   */
+  | { kind: "share"; fromId: string; toId: string; parts: SharePart[]; minutes: number; started: boolean; decideBy: string; finish: string; keepsPromise: boolean }
+  /**
+   * Plan again around the person who is short: their tasks go one after another (protected commitments first, then by
+   * promised date), everything that waits for them follows, and the promised dates that no longer hold move to
+   * where the work really ends. A protected commitment of someone else's card keeps its date.
+   */
+  | { kind: "replan"; resourceId: string; moves: ReplanMove[]; shifts: ReplanShift[]; projects: ReplanProject[]; finish: string; keepsPromise: boolean };
+
+export interface SharePart { taskId: string; minutes: number; all: boolean }
+/** A task that starts later once a person's work is put in a row. */
+export interface ReplanMove { taskId: string; from: string | null; to: string }
+/** A promised date that follows the new plan. */
+export interface ReplanShift { commitmentId: string; from: string; to: string }
+/** Where a project ended by the links alone, and where it ends once nobody is asked for two things at once. */
+export interface ReplanProject { projectId: string; from: string | null; to: string | null }
 
 export type Assessment =
   | { status: "done"; commitmentId: string }
@@ -300,14 +320,113 @@ export function protectedIntact(before: Plan, after: Plan, now: string, exceptId
   });
 }
 
+// ------------------------------------------------------------------ planning again around one person
+
+const projectEnd = (result: ScheduleResult, tasks: Task[], projectId: string): string | null =>
+  tasks.filter((t) => t.projectId === projectId).map((t) => result.tasks[t.id]?.finish ?? null).reduce(later, null);
+
+/**
+ * Puts the open tasks of one person in a row, on a copy of the forecast, and reads what that does to every promised
+ * date and to the end of each project. Order: what a protected commitment needs, then by promised date, then the
+ * rest as it was planned; a task goes no later than anything that waits for it. Null when nothing would move.
+ */
+function replan(plan: Plan, fc: Forecast, resourceId: string, commitment: Commitment, now: string): Option | null {
+  const commitments = [...(plan.commitments ?? []).filter((c) => c.id !== commitment.id), commitment];
+  // What each task is needed for: [0 protected | 1 promised | 2 nothing, promised date].
+  const rank = new Map<string, [number, string]>();
+  const better = (a: [number, string], b: [number, string]): boolean => a[0] < b[0] || (a[0] === b[0] && a[1] < b[1]);
+  for (const c of commitments) {
+    const r: [number, string] = [c.protected ? 0 : 1, c.promised];
+    for (const id of scopeLeaves(plan, c.taskId)) { const old = rank.get(id); if (!old || better(r, old)) rank.set(id, r); }
+  }
+  // A task inherits the urgency of whatever waits for it, straight or through a section.
+  const kids = new Map<string, string[]>();
+  for (const t of fc.input.tasks) if (t.parentId) (kids.get(t.parentId) ?? kids.set(t.parentId, []).get(t.parentId)!).push(t.id);
+  const leavesOf = (id: string): string[] => { const k = kids.get(id); return k ? k.flatMap(leavesOf) : [id]; };
+  const next = new Map<string, string[]>();
+  for (const d of fc.input.dependencies) for (const a of leavesOf(d.predecessorId)) for (const b of leavesOf(d.successorId)) (next.get(a) ?? next.set(a, []).get(a)!).push(b);
+  const memo = new Map<string, [number, string]>();
+  const urgency = (id: string, path: Set<string>): [number, string] => {
+    const done = memo.get(id);
+    if (done) return done;
+    let best: [number, string] = rank.get(id) ?? [2, ""];
+    if (!path.has(id)) {
+      path.add(id);
+      for (const s of next.get(id) ?? []) { const u = urgency(s, path); if (better(u, best)) best = u; }
+      path.delete(id);
+    }
+    memo.set(id, best);
+    return best;
+  };
+
+  const mine = fc.input.assignments.filter((a) => a.resourceId === resourceId && fc.remaining.has(a.taskId)).map((a) => a.taskId);
+  if (mine.length < 2) return null;
+  const startOf = (id: string): string => fc.result.tasks[id]?.start ?? "9999";
+  const order = [...new Set(mine)].sort((a, b) => {
+    const ua = urgency(a, new Set()), ub = urgency(b, new Set());
+    return ua[0] - ub[0] || ua[1].localeCompare(ub[1]) || startOf(a).localeCompare(startOf(b));
+  });
+
+  const input: ScheduleInput = { ...fc.input, tasks: fc.input.tasks.map((t) => ({ ...t })) };
+  const byId = new Map(input.tasks.map((t) => [t.id, t] as const));
+  let cursor = now;
+  let result = fc.result;
+  for (const id of order) {
+    const t = byId.get(id)!;
+    if (!t.startNoEarlierThan || t.startNoEarlierThan < cursor) t.startNoEarlierThan = cursor;
+    result = schedule(input);
+    const done = Object.values(result.assignments).find((a) => a.taskId === id && a.resourceId === resourceId)?.finish ?? result.tasks[id]?.finish ?? null;
+    if (done && done > cursor) cursor = done;
+  }
+  const moves: ReplanMove[] = [];
+  for (const id of order) {
+    const from = fc.result.tasks[id]?.start ?? null, to = result.tasks[id]?.start ?? null;
+    if (to && (!from || to > from)) moves.push({ taskId: id, from, to });
+  }
+  if (!moves.length) return null;
+
+  const endOf = (r: ScheduleResult, c: Commitment): string | null => r.tasks[c.taskId]?.finish ?? scopeLeaves(plan, c.taskId).map((id) => r.tasks[id]?.finish ?? null).reduce(later, null);
+  const shifts: ReplanShift[] = [];
+  for (const c of commitments) {
+    const to = endOf(result, c);
+    // Someone else's protected date is not moved by this card; it keeps reading as it reads today.
+    if (to && to > c.promised && (!c.protected || c.id === commitment.id)) shifts.push({ commitmentId: c.id, from: c.promised, to });
+  }
+  const projects: ReplanProject[] = plan.input.projects
+    .map((p) => ({ projectId: p.id, from: projectEnd(fc.result, fc.input.tasks, p.id), to: projectEnd(result, input.tasks, p.id) }))
+    .filter((p) => p.from !== p.to);
+  const finish = endOf(result, commitment) ?? commitment.promised;
+  return { kind: "replan", resourceId, moves, shifts, projects, finish, keepsPromise: finish <= commitment.promised };
+}
+
 /** Returns a copy of the plan with the option applied. The plan given is never changed. */
 export function applyOption(plan: Plan, commitmentId: string, option: Option): Plan {
   const next = structuredClone(plan);
   if (option.kind === "accept_date") {
     const c = next.commitments?.find((x) => x.id === commitmentId);
     if (c) c.promised = option.finish;
-  } else {
+  } else if (option.kind === "replan") {
+    for (const m of option.moves) { const t = next.input.tasks.find((x) => x.id === m.taskId); if (t) t.startNoEarlierThan = m.to; }
+    for (const s of option.shifts) { const c = next.commitments?.find((x) => x.id === s.commitmentId); if (c) c.promised = s.to; }
+  } else if (option.kind === "reassign") {
     for (const a of next.input.assignments) if (a.taskId === option.taskId && a.resourceId === option.fromId) a.resourceId = option.toId;
+  } else {
+    for (const part of option.parts) {
+      const mine = next.input.assignments.filter((a) => a.taskId === part.taskId);
+      const from = mine.find((a) => a.resourceId === option.fromId);
+      if (!from || mine.some((a) => a.resourceId === option.toId)) continue;
+      if (part.all) { from.resourceId = option.toId; continue; }
+      // The hours left are shared in the proportion of the planned hours, so the helper gets the planned hours that
+      // stand for `minutes` of what is left, and the person who was short keeps the rest.
+      const t = next.input.tasks.find((x) => x.id === part.taskId);
+      if (!t || from.workMinutes < 2) continue;
+      const planned = mine.reduce((n, a) => n + a.workMinutes, 0);
+      const left = remainingOf(next, t) ?? Math.round((t.workMinutes * (100 - (t.percentComplete ?? 0))) / 100);
+      const fromLeft = planned > 0 ? (left * from.workMinutes) / planned : 0;
+      const moved = Math.min(from.workMinutes - 1, Math.max(1, fromLeft > 0 ? Math.round((from.workMinutes * part.minutes) / fromLeft) : 0));
+      from.workMinutes -= moved;
+      next.input.assignments.push({ id: `a${next.seq++}`, tenantId: TENANT, taskId: part.taskId, resourceId: option.toId, workMinutes: moved, mode: { ...from.mode } });
+    }
   }
   return next;
 }
@@ -379,9 +498,65 @@ export function assess(plan: Plan, commitment: Commitment, now: string): Assessm
       }
     }
   }
+  // Adding someone: a person with the same profile takes hours from whoever is short, whole tasks first and part
+  // of one where needed. Left out when it would be exactly handing one task over, which is already offered.
+  let closer: Option | null = null;
+  if (gapMinutes > 0) {
+    const handed = new Set(options.map((o) => (o.kind === "reassign" ? `${o.taskId}|${o.toId}` : "")));
+    const needOf = new Map(people.map((x) => [x.resourceId, x.needMinutes] as const));
+    const touched = (taskId: string): boolean => (plan.input.tasks.find((t) => t.id === taskId)?.percentComplete ?? 0) > 0 || (plan.timeLog ?? []).some((e) => e.taskId === taskId);
+    for (const p of people.filter((x) => x.gapMinutes > 0)) {
+      const profile = resources.get(p.resourceId)?.profile;
+      if (!profile) continue;
+      for (const c of plan.input.resources) {
+        if (c.id === p.resourceId || c.profile !== profile) continue;
+        // What the helper can take: their free time before the date, less what this commitment already asks of them.
+        const own = needOf.get(c.id) ?? 0;
+        let left = Math.min(p.gapMinutes, freeBetween(free, c.id, now, promised) - own);
+        if (left <= 0) continue;
+        // Untouched tasks first: nothing to hand over mid-way.
+        const mine = openLeaves
+          .map((taskId) => ({ taskId, share: fc.shares.get(`${taskId}|${p.resourceId}`) ?? 0 }))
+          .filter((x) => x.share > 0 && !plan.input.assignments.some((a) => a.taskId === x.taskId && a.resourceId === c.id))
+          .sort((a, b) => Number(touched(a.taskId)) - Number(touched(b.taskId)));
+        const parts: SharePart[] = [];
+        for (const x of mine) {
+          if (left <= 0) break;
+          const minutes = Math.min(x.share, left);
+          parts.push({ taskId: x.taskId, minutes, all: minutes === x.share });
+          left -= minutes;
+        }
+        if (!parts.length || (parts.length === 1 && parts[0]!.all && handed.has(`${parts[0]!.taskId}|${c.id}`))) continue;
+        const minutes = parts.reduce((n, x) => n + x.minutes, 0);
+        const decideBy = latestStart(free, c.id, now, promised, own + minutes);
+        if (decideBy === null) continue;
+        const option: Option = { kind: "share", fromId: p.resourceId, toId: c.id, parts, minutes, started: parts.some((x) => touched(x.taskId)), decideBy, finish: promised, keepsPromise: minutes === gapMinutes };
+        const trial = applyOption(plan, commitmentId, option);
+        const tf = forecast(trial, now);
+        // The helper must be able to start on something by then; the engine and the protected commitments have the last word.
+        const canStart = parts.map((x) => tf.result.tasks[x.taskId]?.start ?? null).filter((x): x is string => x !== null).sort()[0] ?? null;
+        const linked = tf.result.tasks[commitment.taskId]?.finish ?? null;
+        if (canStart === null || canStart > decideBy || !protectedIntact(plan, trial, now, commitmentId)) continue;
+        const ends = people.map((x) => earliestFinish(free, x.resourceId, now, x.needMinutes + (x.resourceId === p.resourceId ? -minutes : x.resourceId === c.id ? minutes : 0)));
+        if (!needOf.has(c.id)) ends.push(earliestFinish(free, c.id, now, minutes));
+        if (ends.includes(null)) continue;
+        option.finish = later(ends.reduce(later, null), linked) ?? promised;
+        if (option.finish > promised) option.keepsPromise = false;
+        if (option.keepsPromise) options.push(option);
+        // Not enough to keep the date, but it ends sooner than leaving the plan alone: the best of these is shown.
+        else if ((firstViable === null || option.finish < firstViable) && (!closer || option.finish < closer.finish)) closer = option;
+      }
+    }
+  }
   // Untouched tasks first (nothing to hand over mid-way), then the option that leaves the most time to decide.
-  options.sort((a, b) => (a.kind === "reassign" && b.kind === "reassign" ? Number(a.started) - Number(b.started) || b.decideBy.localeCompare(a.decideBy) || a.minutes - b.minutes : 0));
+  options.sort((a, b) => ((a.kind === "reassign" || a.kind === "share") && (b.kind === "reassign" || b.kind === "share") ? Number(a.started) - Number(b.started) || b.decideBy.localeCompare(a.decideBy) || a.minutes - b.minutes : 0));
+  // Planning again around whoever is short: it keeps the date only when the work pushed back was not promised.
+  const short = people.find((x) => x.gapMinutes > 0);
+  const again = short ? replan(plan, fc, short.resourceId, commitment, now) : null;
+  if (again?.keepsPromise) options.push(again);
   const canKeepPromise = options.length > 0;
+  if (closer) options.push(closer);
+  if (again && !again.keepsPromise) options.push(again);
   if (firstViable !== null) options.push({ kind: "accept_date", finish: firstViable, keepsPromise: false });
   return { status: "at_risk", ...base, options, canKeepPromise };
 }
@@ -406,8 +581,10 @@ export function endOfDay(plan: Plan, date: string): string {
 /** The same option in a fresh assessment, or null when it is no longer offered: what approving checks before applying. */
 export function sameOption(a: Assessment, option: Option): Option | null {
   if (a.status !== "at_risk") return null;
-  return a.options.find((o) => (o.kind === "reassign" && option.kind === "reassign"
-    ? o.taskId === option.taskId && o.fromId === option.fromId && o.toId === option.toId
+  const tasks = (o: Option): string => (o.kind === "reassign" ? o.taskId : o.kind === "share" ? o.parts.map((x) => `${x.taskId}${x.all ? "" : "~"}`).join() : "");
+  if (option.kind === "replan") return a.options.find((o) => o.kind === "replan" && o.resourceId === option.resourceId && JSON.stringify([o.moves, o.shifts]) === JSON.stringify([option.moves, option.shifts])) ?? null;
+  return a.options.find((o) => ((o.kind === "reassign" || o.kind === "share") && (option.kind === "reassign" || option.kind === "share")
+    ? o.kind === option.kind && tasks(o) === tasks(option) && o.fromId === option.fromId && o.toId === option.toId && o.keepsPromise === option.keepsPromise
     : o.kind === "accept_date" && option.kind === "accept_date" && o.finish === option.finish)) ?? null;
 }
 
@@ -422,6 +599,8 @@ export function approveOption(plan: Plan, commitmentId: string, option: Option, 
   if (!fresh) return false;
   const next = applyOption(plan, commitmentId, fresh);
   plan.input.assignments = next.input.assignments;
+  plan.input.tasks = next.input.tasks;
+  plan.seq = next.seq;
   if (next.commitments) plan.commitments = next.commitments;
   return true;
 }

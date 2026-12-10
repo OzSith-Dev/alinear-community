@@ -213,8 +213,30 @@ test("the front page opens Vigía's case on the morning of the bad news, with no
   const delivery = page.locator(".vg-card").nth(0);
   await expect(delivery).toContainText("You are still in time");
   await expect(delivery).toContainText("6 h do not fit");
-  await expect(delivery.locator(".solution")).toHaveCount(3);
+  await expect(delivery.locator(".solution")).toHaveCount(4);
   await expect(page.locator(".vg-card").nth(1)).toContainText("On track");
+});
+
+test("Vigía plans a person's work again and suggests who to add to end sooner", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "See a promised date saved in time" }).click();
+  const delivery = page.locator(".vg-card").nth(0);
+  // Planning again: Ana's tasks in a row, the promised date and the end of the project follow.
+  const again = delivery.locator(".solution", { hasText: "Replan Ana Rojas's work" });
+  await expect(again).toContainText("2 of their tasks start later");
+  await expect(again).toContainText("“Friday delivery” moves from Fri 15 Jan, 16:00 to");
+  await again.getByRole("button", { name: "Approve" }).click();
+  await expect(delivery).toContainText("On track");
+  await expect(delivery).not.toContainText("Promised: Fri 15 Jan, 16:00");
+  await expect(page.locator(".vg-card").nth(1)).toContainText("Promised: Thu 14 Jan, 18:00");
+  // A free person with the profile of a task: how much sooner the project would end.
+  const gain = page.locator(".vg-gains .solution").first();
+  await expect(gain).toContainText("Add Beto Díaz to");
+  await expect(gain).toContainText("sooner");
+  const before = await page.locator(".vg-gains .solution").count();
+  await gain.getByRole("button", { name: "Add" }).click();
+  await expect(page.locator(".notice")).toContainText("Added");
+  await expect(page.locator(".vg-gains .solution")).not.toHaveCount(before);
 });
 
 test("Vigía warns while there is still a way out, and approving it leaves the protected commitment alone", async ({ page }) => {
@@ -234,7 +256,7 @@ test("Vigía warns while there is still a way out, and approving it leaves the p
   await expect(delivery).toContainText("You are still in time");
   await expect(delivery).toContainText("6 h do not fit");
   await expect(delivery).toContainText("Decide before Wed 13 Jan, 11:00");
-  await expect(delivery.locator(".solution")).toHaveCount(3);
+  await expect(delivery.locator(".solution")).toHaveCount(4);
   await expect(page.locator(".top .tabs button", { hasText: "Vigía" }).locator(".count")).toHaveText("1");
   // Asking about a date saves nothing.
   await page.locator(".vg-form select").selectOption({ label: "Friday delivery" });

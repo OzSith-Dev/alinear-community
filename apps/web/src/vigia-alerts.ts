@@ -17,7 +17,7 @@ export interface AlertDetail {
   decideBy: string | null;
   firstViable: string | null;
   /** The recommended option, in names: hand `task` over from one person to another. */
-  option: { task: string; from: string; to: string; minutes: number } | null;
+  option: { task: string; from: string; to: string; minutes: number; /** The person is added to the task instead of taking it whole. */ share?: boolean } | null;
   /** Tasks that need a fresh estimate (status needs_update). */
   tasks: string[];
   /** The clock the assessment was made at (local date-time of the plan). */
@@ -40,13 +40,15 @@ export function alertsFor(plan: Plan, now: string): AlertDraft[] {
       out.push({ commitmentId: c.id, status: "needs_update", fingerprint: ["needs_update", c.promised, ...a.taskIds].join("|").slice(0, 300),
         detail: { name, promised: c.promised, gapMinutes: 0, decideBy: null, firstViable: null, option: null, tasks, at: now } });
     } else if (a.status === "at_risk") {
-      const first = a.options.find((o) => o.kind === "reassign");
-      const option = first && first.kind === "reassign" ? { task: (task.get(first.taskId) ?? "—").slice(0, 120), from: person.get(first.fromId) ?? "?", to: person.get(first.toId) ?? "?", minutes: first.minutes } : null;
+      const best = a.options.find((o) => o.keepsPromise);
+      const first = best && (best.kind === "reassign" || best.kind === "share") ? best : undefined;
+      const names = first ? (first.kind === "share" ? first.parts.map((x) => x.taskId) : [first.taskId]).map((id) => task.get(id) ?? "—").join(", ") : "";
+      const option = first ? { task: names.slice(0, 120), from: person.get(first.fromId) ?? "?", to: person.get(first.toId) ?? "?", minutes: first.minutes, ...(first.kind === "share" ? { share: true } : {}) } : null;
       const status: AlertStatus = a.canKeepPromise ? "at_risk" : "no_way";
       // The hours of the gap are left out on purpose: they drift as the clock moves, and drift is not news.
-      const fingerprint = [status, c.promised, first && first.kind === "reassign" ? `${first.taskId}>${first.toId}` : "-"].join("|").slice(0, 300);
+      const fingerprint = [status, c.promised, first ? (first.kind === "share" ? `${first.parts.map((x) => x.taskId).join("+")}+${first.toId}` : `${first.taskId}>${first.toId}`) : "-"].join("|").slice(0, 300);
       out.push({ commitmentId: c.id, status, fingerprint,
-        detail: { name, promised: c.promised, gapMinutes: a.gapMinutes, decideBy: first && first.kind === "reassign" ? first.decideBy : null, firstViable: a.firstViable, option, tasks: [], at: now } });
+        detail: { name, promised: c.promised, gapMinutes: a.gapMinutes, decideBy: first ? first.decideBy : null, firstViable: a.firstViable, option, tasks: [], at: now } });
     }
   }
   return out;

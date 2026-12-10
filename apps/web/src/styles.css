@@ -783,3 +783,7 @@ table.sched-table tfoot th { font-weight: 700; }
 .sched-range { display: inline-flex; gap: 4px; align-items: center; }
 .sched-range input[type="time"] { width: 104px; }
 @media (max-width: 640px) { table.sched-table tbody th { width: auto; } .sched-day select { width: 100%; } }
+
+.vg-moves { margin: 4px 0 0; padding-left: 18px; color: var(--muted); }
+.vg-gains .vg-options { margin-top: 8px; }
+.vg-none { color: var(--muted); }

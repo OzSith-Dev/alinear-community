@@ -3,7 +3,7 @@ import { CalendarDays, ChevronLeft, ChevronRight, Diamond, UserX } from "lucide-
 import { addDays, calendarIntervalsOn, isoWeekday } from "@alinear/scheduling";
 import { monthLabel, type Lang, type T } from "../i18n.ts";
 import type { PlanStore } from "../store.ts";
-import { todayLocal } from "../timeline.ts";
+import { focusDate, todayLocal } from "../timeline.ts";
 
 const TONES = ["teal", "violet", "amber"] as const;
 const MAX_CHIPS = 4;
@@ -12,7 +12,14 @@ const MAX_CHIPS = 4;
 export function CalendarView({ store, onGoTo, t, lang }: { store: PlanStore; onGoTo: (projectId: string, taskId: string) => void; t: T; lang: Lang }) {
   const { plan, computed } = store;
   const today = todayLocal();
-  const [month, setMonth] = useState(today.slice(0, 7));
+  // Opens where the work is: its start if it has not begun, today while it runs, its last day once it is over.
+  const [month, setMonth] = useState(() => {
+    let start: string | null = null, finish: string | null = null;
+    const see = (d: string | null | undefined) => { const x = d?.slice(0, 10); if (!x) return; if (!start || x < start) start = x; if (!finish || x > finish) finish = x; };
+    for (const s of Object.values(computed.result.tasks)) { see(s.start); see(s.finish); }
+    if (!start) for (const p of plan.input.projects) see(p.startAt);
+    return focusDate(start, start ? finish : null, today).slice(0, 7);
+  });
   const calendar = plan.input.calendars[0]!;
   const tone = new Map(plan.input.projects.map((p, i) => [p.id, TONES[i % TONES.length]!] as const));
   const personName = new Map(plan.input.resources.map((r) => [r.id, r.name] as const));

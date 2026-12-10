@@ -107,7 +107,7 @@ export function PlansView({ t, lang, actor, onOpen }: { t: T; lang: Lang; actor:
                     <span className="small">{plan?.name ?? "—"} · {t("vgPromised")}: {whenText(lang, d.promised)}</span>
                     <span>
                       {a.status === "needs_update" ? `${t("vgNeedsUpdate")}: ${d.tasks.join(", ")}`
-                        : <>{d.gapMinutes > 0 && t("inboxGap", { hours: hoursText(d.gapMinutes) })}{d.option && d.decideBy ? ` ${t("inboxOption", { task: d.option.task, to: d.option.to, date: whenText(lang, d.decideBy) })}` : d.firstViable ? ` ${t("vgFirstViable", { date: whenText(lang, d.firstViable) })}` : ""}</>}
+                        : <>{d.gapMinutes > 0 && t("inboxGap", { hours: hoursText(d.gapMinutes) })}{d.option && d.decideBy ? ` ${t(d.option.share ? "inboxOptionShare" : "inboxOption", { task: d.option.task, to: d.option.to, date: whenText(lang, d.decideBy) })}` : d.firstViable ? ` ${t("vgFirstViable", { date: whenText(lang, d.firstViable) })}` : ""}</>}
                     </span>
                     <span className="small muted">{a.source === "schedule" ? t("inboxBySchedule") : t("inboxByChange")} · {when(a.firstSeen)}</span>
                   </div>

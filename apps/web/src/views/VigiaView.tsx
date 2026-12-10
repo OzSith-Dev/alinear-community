@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
-import { ArrowRight, CalendarCheck, CircleCheck, CircleHelp, Clock, Lock, ShieldCheck, Telescope, Trash2, TriangleAlert, UserRoundCog } from "lucide-react";
+import { ArrowRight, CalendarCheck, CalendarClock, Rocket, CircleCheck, CircleHelp, Clock, Lock, ShieldCheck, Telescope, Trash2, TriangleAlert, UserRoundCog, UserRoundPlus } from "lucide-react";
 import { type Lang, type T } from "../i18n.ts";
 import { addCommitment, hoursText, parseHours, removeCommitment, rowsOf, setRemaining, type Commitment, type Plan } from "../model.ts";
 import type { PlanStore } from "../store.ts";
 import { todayLocal } from "../timeline.ts";
 import { approveOption, assess, canPromise, endOfDay, scopeLeaves, type Assessment, type Option } from "../vigia.ts";
 import { vigiaCase } from "../vigia-case.ts";
+import { applyGain, gains, workingMinutes, type Gain } from "../vigia-gains.ts";
 import { Cell } from "./PlanView.tsx";
 
 /** The clock of the workspace as a local date-time; a demonstration plan carries its own. */
@@ -37,6 +38,19 @@ export function VigiaView({ store, t, lang, onGoTo }: { store: PlanStore; t: T; 
   const commitments = plan.commitments ?? [];
   const results = useMemo(() => commitments.map((c) => ({ c, a: assess(plan, c, now) })), [plan, now]);  // eslint-disable-line react-hooks/exhaustive-deps
   const [notice, setNotice] = useState<string | null>(null);
+  const project = useMemo(() => new Map(plan.input.projects.map((p) => [p.id, p.name] as const)), [plan]);
+  const better = useMemo(() => gains(plan, now), [plan, now]);
+  const addGain = (g: Gain) => {
+    let ok = false;
+    apply((d) => { ok = applyGain(d, g, now); if (!ok) return false; });
+    setNotice(ok ? t("vgGainApplied") : t("vgChanged"));
+  };
+  /** "3 h" within a day, "2 days" beyond: how much sooner a project would end. */
+  const gainText = (from: string, to: string): string => {
+    const minutes = workingMinutes(plan, to, from);
+    const days = Math.round((Date.parse(`${from.slice(0, 10)}T00:00Z`) - Date.parse(`${to.slice(0, 10)}T00:00Z`)) / 86_400_000);
+    return days <= 0 || (minutes > 0 && minutes < 8 * 60) ? t("vgGainHours", { n: hoursText(minutes) }) : days === 1 ? t("vgGainDay") : t("vgGainDays", { n: days });
+  };
 
   // ---- "can I promise this date?" ----
   const targets = useMemo(() => plan.input.projects.flatMap((p) => rowsOf(plan.input, p.id).map((r) => ({ id: r.task.id, label: `${"  ".repeat(r.depth)}${r.task.name || "—"}`, project: p.name }))), [plan]);
@@ -52,7 +66,11 @@ export function VigiaView({ store, t, lang, onGoTo }: { store: PlanStore; t: T; 
     setNotice(ok ? t("vgApplied") : t("vgChanged"));
   };
 
-  const optionText = (o: Option): string => (o.kind === "reassign"
+  const optionText = (o: Option): string => (o.kind === "share"
+    ? t("vgOptShare", { hours: hoursText(o.minutes), from: person.get(o.fromId) ?? "?", to: person.get(o.toId) ?? "?", parts: o.parts.map((x) => t(x.all ? "vgPartAll" : "vgPartSome", { task: task.get(x.taskId)?.name ?? "—", hours: hoursText(x.minutes) })).join(", ") })
+    : o.kind === "replan"
+    ? t("vgOptReplan", { person: person.get(o.resourceId) ?? "?" })
+    : o.kind === "reassign"
     ? t("vgOptReassign", { task: task.get(o.taskId)?.name ?? "—", hours: hoursText(o.minutes), from: person.get(o.fromId) ?? "?", to: person.get(o.toId) ?? "?" })
     : t("vgOptAccept", { date: whenText(lang, o.finish) }));
 
@@ -129,7 +147,8 @@ export function VigiaView({ store, t, lang, onGoTo }: { store: PlanStore; t: T; 
       {results.map(({ c, a }) => {
         const tone = a.status === "at_risk" ? (a.canKeepPromise ? "risk" : "late") : a.status === "needs_update" ? "ask" : "fine";
         const target = task.get(c.taskId);
-        const first = a.status === "at_risk" ? a.options.find((o) => o.kind === "reassign") : undefined;
+        const best = a.status === "at_risk" ? a.options.find((o) => o.keepsPromise) : undefined;
+        const first = best && (best.kind === "reassign" || best.kind === "share") ? best : undefined;
         return (
           <section key={c.id} className={`vg-card ${tone}`} data-commitment={c.id}>
             <header>
@@ -140,7 +159,7 @@ export function VigiaView({ store, t, lang, onGoTo }: { store: PlanStore; t: T; 
               </div>
               <button type="button" className="icon-btn danger" title={t("vgRemove")} aria-label={t("vgRemove")} onClick={() => apply((d) => removeCommitment(d, c.id))}><Trash2 size={15} /></button>
             </header>
-            {tone === "risk" && first && first.kind === "reassign" && (
+            {tone === "risk" && first && (
               <p className="vg-deadline"><Clock size={15} /> {t("vgDecideBy", { date: whenText(lang, first.decideBy), hours: Math.max(0, hoursBetween(now, first.decideBy)) })}</p>
             )}
             {verdict(a, c.promised)}
@@ -151,12 +170,23 @@ export function VigiaView({ store, t, lang, onGoTo }: { store: PlanStore; t: T; 
                 {a.options.map((o, i) => (
                   <div key={i} className={`solution${o.keepsPromise ? "" : " weak"}`}>
                     <div>
-                      <strong>{o.kind === "reassign" ? <UserRoundCog size={14} /> : <CalendarCheck size={14} />} {optionText(o)}</strong>
+                      <strong>{o.kind === "reassign" ? <UserRoundCog size={14} /> : o.kind === "share" ? <UserRoundPlus size={14} /> : o.kind === "replan" ? <CalendarClock size={14} /> : <CalendarCheck size={14} />} {optionText(o)}</strong>
                       <span className="small block">
-                        {o.kind === "reassign"
+                        {o.kind === "share" && !o.keepsPromise
+                          ? t("vgOptCloser", { date: whenText(lang, o.finish) })
+                          : o.kind === "replan"
+                          ? t(o.keepsPromise ? "vgReplanKeeps" : "vgReplanMisses", { date: whenText(lang, a.promised) })
+                          : o.kind !== "accept_date"
                           ? <>{t("vgOptKeeps", { date: whenText(lang, a.promised) })} · {t("vgOptUntil", { date: whenText(lang, o.decideBy) })}{o.started ? ` · ${t("vgOptStarted")}` : ""}</>
                           : t("vgOptMisses")}
                       </span>
+                      {o.kind === "replan" && (
+                        <ul className="vg-moves small">
+                          <li>{t("vgReplanMoved", { n: o.moves.length })}</li>
+                          {o.shifts.map((x) => { const k = x.commitmentId === c.id ? c : commitments.find((y) => y.id === x.commitmentId); return <li key={x.commitmentId}>{t("vgReplanShift", { name: (k && task.get(k.taskId)?.name) || k?.name || "—", from: whenText(lang, x.from), to: whenText(lang, x.to) })}</li>; })}
+                          {o.projects.filter((x) => x.from && x.to).map((x) => <li key={x.projectId}>{t("vgReplanProject", { project: project.get(x.projectId) ?? "—", from: whenText(lang, x.from!), to: whenText(lang, x.to!) })}</li>)}
+                        </ul>
+                      )}
                       {i === 0 && o.keepsPromise && <span className="pill ok">{t("vgRecommended")}</span>}
                     </div>
                     <button type="button" className={`btn edit-only${i === 0 && o.keepsPromise ? " primary" : ""}`} onClick={() => approve(c, o)}>{t("vgApprove")}</button>
@@ -171,6 +201,28 @@ export function VigiaView({ store, t, lang, onGoTo }: { store: PlanStore; t: T; 
           </section>
         );
       })}
+
+      {plan.input.tasks.length > 0 && (
+        <section className="panel vg-gains">
+          <div className="panel-head"><h3><Rocket size={16} /> {t("vgGainsTitle")}</h3></div>
+          <p className="small">{t("vgGainsLead")}</p>
+          {better.length === 0 && <p className="small vg-none">{t("vgGainsEmpty")}</p>}
+          <div className="vg-options">
+            {better.map((g) => {
+              const others = plan.input.assignments.filter((x) => x.taskId === g.taskId).map((x) => person.get(x.resourceId) ?? "?");
+              return (
+                <div key={`${g.taskId}|${g.resourceId}`} className="solution" data-gain={g.taskId}>
+                  <div>
+                    <strong><UserRoundPlus size={14} /> {t("vgGain", { person: person.get(g.resourceId) ?? "?", task: task.get(g.taskId)?.name ?? "—" })}</strong>
+                    <span className="small block">{t("vgGainSub", { project: project.get(g.projectId) ?? "—", from: whenText(lang, g.from), to: whenText(lang, g.to), gain: gainText(g.from, g.to) })}{others.length ? ` ${t("vgGainWith", { people: others.join(", ") })}.` : ""}</span>
+                  </div>
+                  <button type="button" className="btn edit-only" onClick={() => addGain(g)}>{t("vgGainAdd")}</button>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       <section className="panel vg-ask edit-only">
         <div className="panel-head"><h3><CircleHelp size={16} /> {t("vgAskTitle")}</h3></div>

@@ -603,6 +603,15 @@ export function setWorkMinutes(plan: Plan, id: string, minutes: number): void {
   shareWork(plan, t);
 }
 
+/** Adds a person to a task at full dedication; the hours of the task are shared again between everyone on it. */
+export function addToTask(plan: Plan, taskId: string, resourceId: string): boolean {
+  const t = find(plan, taskId);
+  if (!t || t.kind !== "task" || !plan.input.resources.some((r) => r.id === resourceId) || plan.input.assignments.some((a) => a.taskId === taskId && a.resourceId === resourceId)) return false;
+  plan.input.assignments.push({ id: nextId(plan, "a"), tenantId: TENANT, taskId, resourceId, workMinutes: 0, mode: { kind: "percent", percent: 100 } });
+  shareWork(plan, t);
+  return true;
+}
+
 function shareWork(plan: Plan, t: Task): void {
   const mine = plan.input.assignments.filter((a) => a.taskId === t.id);
   if (!mine.length) return;

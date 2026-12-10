@@ -22,7 +22,11 @@ all the projects of the plan. It never moves your plan on its own. You decide.
 - **Vigía: "you are still in time".** Tie a promised date to a task or a section and say how many hours each task
   still needs (an estimate, never worked hours subtracted from the plan). Vigía compares, per person, the hours
   needed with the free hours before the date. If they do not fit it says by how many, the first date that would
-  work, and the ways out: who could take which task, and the last moment that handover still saves the date.
+  work, and the ways out: who could take which task, or who with the same profile could be added to take the hours
+  that are missing, and the last moment that still saves the date. It can also plan the work of whoever is short
+  again, one task after another: what waits for them follows, and it shows which promised dates and which project
+  ends move, and to when. Apart from the warnings, Vigía suggests how to deliver sooner: a free person with the
+  profile of a task, and how much earlier the project would end with them on it.
   Commitments marked as protected are never moved by an option. "Can I promise this date?" answers on a copy of the
   plan and saves nothing. Approving an option checks the plan again before changing it. With an account, the same
   check runs every hour with the browser closed and leaves a notice in "My plans", once per piece of news.

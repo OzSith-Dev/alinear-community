@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { addAbsence, addCommitment, addTimeEntry, removeTask, setRemaining, type Plan } from "./model.ts";
+import { addAbsence, addCommitment, addTimeEntry, removeCommitment, removeTask, setRemaining, type Plan } from "./model.ts";
+import { applyGain, gains, workingMinutes } from "./vigia-gains.ts";
 import { approveOption, endOfDay, applyOption, assess, assessAll, canPromise, forecast, protectedIntact, remainingOf, type Assessment, type Option } from "./vigia.ts";
 import { CASE, reportSlip, vigiaCase } from "./vigia-case.ts";
 
@@ -83,7 +84,115 @@ describe("Vigía: two projects, one team", () => {
     const late = wednesday("2027-01-13T14:00", 8);
     const b = open(assess(late.plan, commitment(late.plan, late.ids.commitmentA), "2027-01-13T14:00"));
     expect(b.canKeepPromise).toBe(false);
-    expect(b.options).toEqual([{ kind: "accept_date", finish: "2027-01-18T16:00", keepsPromise: false }]);
+    expect(b.options[b.options.length - 1]).toEqual({ kind: "accept_date", finish: "2027-01-18T16:00", keepsPromise: false });
+    expect(b.options.every((o) => !o.keepsPromise)).toBe(true);
+  });
+
+  it("VG-15 when no single task can be handed over, a person with the same profile is added and takes the hours that are missing", () => {
+    // Wednesday morning, nothing reported: the migration left Ana 2 h for the 10 h of the delivery.
+    const { plan, ids } = vigiaCase();
+    const now = "2027-01-13T09:00";
+    const a = open(assess(plan, commitment(plan, ids.commitmentA), now));
+    expect(a.gapMinutes).toBe(8 * H);
+    expect(a.canKeepPromise).toBe(true);
+    // Beto has Wednesday only: all of the acceptance tests (6 h) and 2 h of the payments.
+    expect(a.options[0]).toMatchObject({ kind: "share", fromId: ids.ana, toId: ids.beto, minutes: 8 * H, keepsPromise: true, decideBy: now,
+      parts: [{ taskId: ids.acceptance, minutes: 6 * H, all: true }, { taskId: ids.payments, minutes: 2 * H, all: false }] });
+    const frozen = JSON.stringify(plan);
+    const trial = applyOption(plan, ids.commitmentA, a.options[0]!);
+    expect(JSON.stringify(plan)).toBe(frozen);
+    expect(protectedIntact(plan, trial, now, ids.commitmentA)).toBe(true);
+    expect(approveOption(plan, ids.commitmentA, a.options[0]!, now)).toBe(true);
+    expect(open(assess(plan, commitment(plan, ids.commitmentA), now)).status).toBe("on_track");
+    const on = (taskId: string) => plan.input.assignments.filter((x) => x.taskId === taskId).map((x) => x.resourceId).sort();
+    expect(on(ids.acceptance)).toEqual([ids.beto]);
+    expect(on(ids.payments)).toEqual([ids.ana, ids.beto].sort());
+    const payments = plan.input.tasks.find((t) => t.id === ids.payments)!;
+    expect(plan.input.assignments.filter((x) => x.taskId === ids.payments).reduce((n, x) => n + x.workMinutes, 0)).toBe(payments.workMinutes);
+  });
+
+  it("VG-16 a helper with less time than the gap does not keep the date, and is offered only because it ends sooner", () => {
+    const late = wednesday("2027-01-13T14:00", 8);
+    const b = open(assess(late.plan, commitment(late.plan, late.ids.commitmentA), "2027-01-13T14:00"));
+    const share = b.options.find((o) => o.kind === "share")!;
+    expect(share).toMatchObject({ kind: "share", toId: late.ids.beto, minutes: 4 * H, keepsPromise: false });
+    expect(share.finish < b.firstViable!).toBe(true);
+    expect(share.finish > b.promised).toBe(true);
+  });
+
+  it("VG-17 planning again puts the person's tasks in a row and moves the promised date and the end of the project with them", () => {
+    const { plan, ids } = vigiaCase();
+    const slipped = reportSlip(plan, ids);
+    const frozen = JSON.stringify(slipped);
+    const a = open(assess(slipped, commitment(slipped, ids.commitmentA), CASE.now));
+    const again = a.options.find((o) => o.kind === "replan") as Extract<Option, { kind: "replan" }>;
+    expect(again).toMatchObject({ resourceId: ids.ana, keepsPromise: false });
+    // The migration is protected and goes first: the delivery's tasks wait for it, and its own date is not touched.
+    expect(again.moves.map((m) => m.taskId).sort()).toEqual([ids.acceptance, ids.payments].sort());
+    expect(again.moves.every((m) => m.from !== null && m.to > m.from)).toBe(true);
+    expect(again.shifts).toEqual([{ commitmentId: ids.commitmentA, from: CASE.promisedA, to: again.finish }]);
+    expect(again.finish > CASE.promisedA).toBe(true);
+    const delivery = slipped.input.tasks.find((t) => t.id === ids.delivery)!;
+    expect(again.projects).toEqual([expect.objectContaining({ projectId: delivery.projectId, to: again.finish })]);
+    // It comes after the options that keep the date, and before giving the client a new one.
+    expect(a.options.map((o) => o.kind).slice(-2)).toEqual(["replan", "accept_date"]);
+    expect(JSON.stringify(slipped)).toBe(frozen);
+    expect(protectedIntact(slipped, applyOption(slipped, ids.commitmentA, again), CASE.now, ids.commitmentA)).toBe(true);
+    expect(approveOption(slipped, ids.commitmentA, again, CASE.now)).toBe(true);
+    expect(commitment(slipped, ids.commitmentA).promised).toBe(again.finish);
+    expect(commitment(slipped, ids.commitmentB).promised).toBe(CASE.promisedB);
+    expect(assessAll(slipped, CASE.now).map((x) => x.status)).toEqual(["on_track", "on_track"]);
+    // Nobody is asked for two things at once any more.
+    expect(forecast(slipped, CASE.now).result.conflicts.filter((c) => c.code === "demand_overflow" && c.resourceId === ids.ana)).toEqual([]);
+  });
+
+  it("VG-18 planning again keeps the promised date when the work pushed back was promised to nobody", () => {
+    const { plan, ids } = vigiaCase();
+    const slipped = reportSlip(plan, ids);
+    removeCommitment(slipped, ids.commitmentB);
+    const a = open(assess(slipped, commitment(slipped, ids.commitmentA), CASE.now));
+    expect(a.status).toBe("at_risk");
+    const again = a.options.find((o) => o.kind === "replan") as Extract<Option, { kind: "replan" }>;
+    expect(again).toMatchObject({ keepsPromise: true, shifts: [] });
+    expect(again.moves.map((m) => m.taskId)).toContain(ids.migration);
+    expect(again.finish <= CASE.promisedA).toBe(true);
+    expect(approveOption(slipped, ids.commitmentA, again, CASE.now)).toBe(true);
+    expect(commitment(slipped, ids.commitmentA).promised).toBe(CASE.promisedA);
+    expect(open(assess(slipped, commitment(slipped, ids.commitmentA), CASE.now)).status).toBe("on_track");
+  });
+
+  it("VG-19 a free person with the profile of a task is suggested for it, with the date the project would end on", () => {
+    const { plan, ids } = vigiaCase();
+    const frozen = JSON.stringify(plan);
+    const found = gains(plan, CASE.now);
+    expect(JSON.stringify(plan)).toBe(frozen);
+    const g = found.find((x) => x.taskId === ids.acceptance)!;
+    expect(g).toMatchObject({ resourceId: ids.beto });
+    expect(g.to < g.from).toBe(true);
+    // Tuesday 16:00 to Wednesday 11:00 is four hours of work, not nineteen.
+    expect(workingMinutes(plan, "2027-01-12T16:00", "2027-01-13T11:00")).toBe(4 * H);
+    // Carla has another profile: she is never suggested for a developer's task.
+    expect(found.some((x) => x.resourceId === ids.carla)).toBe(false);
+    // Nobody is suggested for a task they are already on, and no promised date is put at risk by a suggestion.
+    expect(found.every((x) => !plan.input.assignments.some((a) => a.taskId === x.taskId && a.resourceId === x.resourceId))).toBe(true);
+    const ends = (p: Plan) => { const r = forecast(p, CASE.now); return p.input.tasks.filter((t) => t.projectId === g.projectId).map((t) => r.result.tasks[t.id]?.finish ?? "").sort().at(-1); };
+    expect(ends(plan)).toBe(g.from);
+    expect(applyGain(plan, g, CASE.now)).toBe(true);
+    expect(ends(plan)).toBe(g.to);
+    expect(plan.input.assignments.filter((a) => a.taskId === ids.acceptance).map((a) => a.resourceId).sort()).toEqual([ids.ana, ids.beto].sort());
+    expect(assessAll(plan, CASE.now).every((x) => x.status !== "at_risk")).toBe(true);
+    // Applied once: the same suggestion no longer stands.
+    expect(applyGain(plan, g, CASE.now)).toBe(false);
+  });
+
+  it("VG-20 without profiles, or when the person is busy those days, nothing is suggested", () => {
+    const { plan, ids } = vigiaCase();
+    const bare = structuredClone(plan);
+    for (const r of bare.input.resources) delete r.profile;
+    expect(gains(bare, CASE.now)).toEqual([]);
+    const away = structuredClone(plan);
+    addAbsence(away, ids.beto, "2027-01-11", "2027-01-29");
+    expect(gains(away, CASE.now).some((x) => x.resourceId === ids.beto)).toBe(false);
   });
 
   it("VG-08 simulating an option never changes the plan, and applying it closes the gap", () => {

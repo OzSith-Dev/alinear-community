@@ -40,3 +40,13 @@ export function todayLocal(): string {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
+
+/**
+ * The day a calendar should open on: the start of the work when it has not begun, today while it is under way, and
+ * its last day once it is over. Dates are local (`YYYY-MM-DD`); `finish` is null for a plan with nothing scheduled.
+ */
+export function focusDate(start: string | null, finish: string | null, today: string): string {
+  if (start && start > today) return start;
+  if (finish && finish < today) return finish;
+  return today;
+}
