@@ -7,7 +7,7 @@
  * and the last moment to decide come out of the calendar, the absences and the hours.
  */
 
-import { addAbsence, addPerson, addProject, addTimeEntry, emptyPlan, updateProject, type Plan } from "./model.ts";
+import { addAbsence, addPerson, addProfile, addProject, addTimeEntry, emptyPlan, setProfile, updateProject, type Plan } from "./model.ts";
 import { fill } from "./sample.ts";
 
 export const CASE = {
@@ -33,10 +33,13 @@ export function vigiaCase(lang: "en" | "es" = "es"): { plan: Plan; ids: CaseIds 
     delivery: es ? "Entrega del viernes" : "Friday delivery", payments: es ? "Integración de pagos" : "Payments integration",
     acceptance: es ? "Pruebas de aceptación" : "Acceptance tests", migration: es ? "Migración de datos" : "Data migration",
     away: es ? "Vacaciones" : "Holiday",
+    developer: es ? "Analista Programador" : "Developer", designer: es ? "Diseñadora UX" : "UX designer",
   };
   const plan = emptyPlan(n.plan, CASE.monday);
   const ana = addPerson(plan, "Ana Rojas")!, beto = addPerson(plan, "Beto Díaz")!, carla = addPerson(plan, "Carla Soto")!;
-  for (const r of plan.input.resources) r.profile = r.id === carla ? "design" : "developer";
+  // Ana and Beto share a profile, so one can take the other's work; Carla does something else.
+  const developer = addProfile(plan, n.developer)!, designer = addProfile(plan, n.designer)!;
+  for (const r of plan.input.resources) setProfile(plan, r.id, r.id === carla ? designer : developer);
   addAbsence(plan, beto, "2027-01-14", "2027-01-15", n.away);
 
   const a = plan.input.projects[0]!.id;
