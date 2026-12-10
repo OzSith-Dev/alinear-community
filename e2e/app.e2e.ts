@@ -157,3 +157,19 @@ test("the tour opens on a first visit, walks through the sections and does not c
   await page.getByRole("button", { name: "One-minute tour" }).click();
   await expect(tour).toBeVisible();
 });
+
+test("the plan is renamed with the pencil in the top bar and the history tells what changed", async ({ page }) => {
+  await openSample(page);
+  await page.locator(".top .plan-name").hover();
+  await page.locator(".top .plan-name .name-pencil").click();
+  const field = page.locator(".top input.plan-name");
+  await field.fill("Plan with a new name");
+  await field.press("Enter");
+  await expect(page.locator(".top .plan-name .name-text")).toHaveText("Plan with a new name");
+  await page.locator(".grid-row.task .c-hours input").first().fill("33");
+  await page.locator(".grid-row.task .c-hours input").first().press("Enter");
+  await page.getByRole("button", { name: "History" }).click();
+  await expect(page.locator(".history")).toContainText("Plan renamed");
+  await expect(page.locator(".history")).toContainText("Hours");
+  await expect(page.locator(".history")).toContainText("33 h");
+});

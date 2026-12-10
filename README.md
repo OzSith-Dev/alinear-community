@@ -19,6 +19,9 @@ all the projects of the plan. It never moves your plan on its own. You decide.
   weeks") and a model on Amazon Bedrock proposes phases, tasks, hours, people and dependencies. The engine schedules
   the draft before you see it, so the preview already says when it would end and whether it asks anyone for more
   hours than they have. Nothing is created until you accept. Needs an account; 10 drafts a day.
+- **A history of every plan.** Each save records who changed what (hours, people, order, dates) and what it did to
+  the end date and the conflicts, so the evolution of the plan can be read back. A plan is renamed where its name
+  is shown, with a pencil.
 - **A one-minute tour.** A first visit without an account opens the sample plan with a short walk through it: hours
   instead of dates, the team's load, conflicts in words and ways out you apply yourself. The compass button brings it
   back.
@@ -69,7 +72,7 @@ week per plan (people can work part of it, not outside it), 1,000 time entries p
 apps/web              React 19 + Vite. The whole app: grid, Gantt, team load, conflicts.
 apps/api              A small Node.js server for the two things a browser must not do: email and calling the model.
 packages/scheduling   The scheduling engine. TypeScript, no dependencies, no I/O.
-migrations/           The database: five tables, their grants and their row level security policies.
+migrations/           The database: six tables, their grants and their row level security policies.
 amplify.jsonc         AWS Amplify app: static build, the /api server and the managed backend (Postgres, sign-in, Data API).
 ```
 

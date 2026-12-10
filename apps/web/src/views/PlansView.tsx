@@ -1,18 +1,19 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Clock, FilePlus2, FolderKanban, FolderOpen, Gauge, LayoutDashboard, Plus, Sparkles, Trash2, TriangleAlert, Upload, UserX } from "lucide-react";
-import { MAX_PLANS, aiAvailable, createPlan, deletePlan, listPlansWithDocs, type PlanInfo } from "../cloud.ts";
+import { MAX_PLANS, aiAvailable, createPlan, deletePlan, listPlansWithDocs, renamePlan, type PlanInfo } from "../cloud.ts";
 import { shortDate, type Key, type Lang, type T } from "../i18n.ts";
 import { emptyPlan, hoursText, isPlan, planStats, type Plan, type PlanStats } from "../model.ts";
 import { samplePlan } from "../sample.ts";
 import { loadLocalPlan } from "../store.ts";
 import { todayLocal } from "../timeline.ts";
 import { DraftDialog } from "./DraftDialog.tsx";
+import { EditableName } from "./EditableName.tsx";
 
 type Entry = PlanInfo & { stats: PlanStats | null };
 const TONES = ["teal", "violet", "amber"] as const;
 
 /** The plans of the signed-in account with their figures: open, create (empty, sample or from this browser), delete. */
-export function PlansView({ t, lang, onOpen }: { t: T; lang: Lang; onOpen: (id: string) => void }) {
+export function PlansView({ t, lang, actor, onOpen }: { t: T; lang: Lang; actor: string; onOpen: (id: string) => void }) {
   const [plans, setPlans] = useState<Entry[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<Key | null>(null);
@@ -103,10 +104,17 @@ export function PlansView({ t, lang, onOpen }: { t: T; lang: Lang; onOpen: (id: 
                   return (
                     <tr key={p.id}>
                       <td>
-                        <button type="button" className="plan-cell" onClick={() => onOpen(p.id)}>
-                          <span className={`plan-dot ${TONES[i % TONES.length]}`}><FolderKanban size={15} /></span>
-                          <span><strong>{p.name}</strong>{s && <span className="small">{t("planSub", { projects: s.projects, tasks: s.tasks, people: s.people })}</span>}</span>
-                        </button>
+                        <div className="plan-cell">
+                          <span className={`plan-dot ${TONES[i % TONES.length]}`} aria-hidden="true" onClick={() => onOpen(p.id)}><FolderKanban size={15} /></span>
+                          <span>
+                            <EditableName className="plan-title" value={p.name} label={t("renamePlan")} onOpen={() => onOpen(p.id)} onCommit={async (name) => {
+                              setPlans((list) => list?.map((x) => (x.id === p.id ? { ...x, name } : x)) ?? list);
+                              if (!(await renamePlan(p.id, name, actor).catch(() => false))) setError("errGeneric");
+                              void refresh();
+                            }} />
+                            {s && <span className="small">{t("planSub", { projects: s.projects, tasks: s.tasks, people: s.people })}</span>}
+                          </span>
+                        </div>
                       </td>
                       <td>{h && <span className={`pill ${h.cls}`}>{h.text}</span>}</td>
                       <td>{s && <span className="prog"><span className={`prog-bar ${TONES[i % TONES.length]}`}><i style={{ width: `${s.progress}%` }} /></span><b>{s.progress} %</b></span>}</td>
