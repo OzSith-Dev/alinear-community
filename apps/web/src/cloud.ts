@@ -7,6 +7,7 @@
 import { createClient } from "@aws-amplifygen3/backend-client-js";
 import type { Key } from "./i18n.ts";
 import { sanitizeDraft, type Draft } from "./draft.ts";
+import { describeSave, readChanges, readSnapshot, type HistoryEvent } from "./history.ts";
 import { isPlan, type Plan } from "./model.ts";
 
 const url: string = import.meta.env.AMPLIFY_BACKEND_URL ?? "";
@@ -257,4 +258,34 @@ export async function memberUpdates(link: string, resourceId: string): Promise<U
 export async function memberPost(link: string, r: { taskId: string; body: string; minutes: number; percent: number | null; date: string | null }): Promise<boolean> {
   const { error } = await backend().rpc("member_post", { link, task: r.taskId, message: r.body.trim().slice(0, 1000), worked: r.minutes, progress: r.percent, worked_on: r.date });
   return !error;
+}
+
+// ------------------------------------------------------------------ history
+
+/** Records what a save changed. Best effort: the plan is already saved, so a failure here is not shown as an error. */
+export async function addEvent(planId: string, actor: string, e: Pick<HistoryEvent, "changes" | "more" | "after">): Promise<boolean> {
+  const { error } = await backend().from("plan_events").insert({ plan_id: planId, actor: actor.slice(0, 120), changes: e.changes, more: e.more, after: e.after });
+  return !error;
+}
+
+/** The history of a plan, newest first. */
+export async function listEvents(planId: string, limit = 200): Promise<HistoryEvent[] | null> {
+  const { data, error } = await backend().from("plan_events").select("id, actor, changes, more, after, created_at").eq("plan_id", planId).order("id", { ascending: false }).limit(limit);
+  if (error) return null;
+  return (data as Array<{ id: number; actor: string; changes: unknown; more: number; after: unknown; created_at: string }>)
+    .map((r) => ({ id: String(r.id), actor: r.actor, at: r.created_at, changes: readChanges(r.changes), more: r.more, after: readSnapshot(r.after) }));
+}
+
+/** Renames a plan from the list, without opening it: the name lives in the row and in the document, so both change. */
+export async function renamePlan(id: string, name: string, actor: string): Promise<boolean> {
+  const clean = name.trim().slice(0, 120);
+  const cur = await loadPlan(id);
+  if (!clean || !cur) return false;
+  if (cur.plan.name === clean) return true;
+  const next: Plan = { ...cur.plan, name: clean };
+  const r = await savePlan(id, cur.version, next);
+  if ("error" in r) return false;
+  const e = describeSave(cur.plan, next);
+  if (e) await addEvent(id, actor, e).catch(() => false);
+  return true;
 }

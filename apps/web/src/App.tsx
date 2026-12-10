@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronLeft, Eye, FileSpreadsheet, Redo2, TriangleAlert, Undo2, Compass } from "lucide-react";
-import { cloudEnabled, createMemberLink, currentUser, listMemberLinks, loadPlan, mailAvailable, sendNotices, loadShared, removeMemberLink, savePlan, setSharing, signOut, type CloudUser } from "./cloud.ts";
+import { ChevronLeft, Eye, FileSpreadsheet, Redo2, TriangleAlert, Undo2, Compass, History, Zap } from "lucide-react";
+import { addEvent, cloudEnabled, createMemberLink, currentUser, listMemberLinks, loadPlan, mailAvailable, sendNotices, loadShared, removeMemberLink, savePlan, setSharing, signOut, type CloudUser } from "./cloud.ts";
 import { downloadPlan } from "./export.ts";
+import { describeSave, pushLocalHistory } from "./history.ts";
 import { initialLang, saveLang, translator, type Key, type Lang, type T } from "./i18n.ts";
 import { isPlan, overloads as overloadsOf, type Plan } from "./model.ts";
 import { samplePlan } from "./sample.ts";
@@ -18,6 +19,8 @@ import { CalendarView } from "./views/CalendarView.tsx";
 import { TimeView } from "./views/TimeView.tsx";
 import { ProgressView } from "./views/ProgressView.tsx";
 import { MemberView } from "./views/MemberView.tsx";
+import { EditableName } from "./views/EditableName.tsx";
+import { HistoryPanel } from "./views/HistoryPanel.tsx";
 import { Tour, markTourSeen, tourSeen, type TourTab } from "./views/Tour.tsx";
 import { LangToggle, ThemeButton, UserMenu } from "./views/UserMenu.tsx";
 
@@ -38,8 +41,8 @@ function Brand() {
   return <div className="brand"><img src="/favicon.svg" alt="" width={24} height={24} /><span>Alinear <em>Community</em></span></div>;
 }
 
-function Footer({ t }: { t: T }) {
-  return <footer className="foot"><a href={REPO} target="_blank" rel="noreferrer">{t("openSource")}</a><span>·</span><span>{t("builtOn")}</span></footer>;
+function Footer({ t, stats }: { t: T; stats?: string }) {
+  return <footer className="foot">{stats && <><span className="stats"><Zap size={12} /> {stats}</span><span>·</span></>}<a href={REPO} target="_blank" rel="noreferrer">{t("openSource")}</a><span>·</span><span>{t("builtOn")}</span></footer>;
 }
 
 /** Tells an open tab that a newer build was deployed, without reloading on its own. */
@@ -151,7 +154,7 @@ export function App() {
           <UserMenu user={session.user} t={t} lang={lang} onLang={changeLang} onSignOut={() => void leave()} />
         </header>
         {error && <div className="notice bad" role="alert">{t(error)}</div>}
-        {opening ? <div className="center-screen">{t("loading")}</div> : <PlansView t={t} lang={lang} onOpen={(id) => void openPlan(id)} />}
+        {opening ? <div className="center-screen">{t("loading")}</div> : <PlansView t={t} lang={lang} actor={session.user.name || session.user.email || ""} onOpen={(id) => void openPlan(id)} />}
         <Footer t={t} />
       </>
     );
@@ -192,6 +195,10 @@ function Workspace({ initial, cloud, user, readOnly = false, t, lang, onLang, on
 
   // The tour opens by itself once, for a visitor trying the app without an account on a plan that has conflicts to show.
   const [tour, setTour] = useState<number | null>(() => (!cloud && !readOnly && !tourSeen() && computed.result.conflicts.length > 0 ? 0 : null));
+  const [history, setHistory] = useState(false);
+  const [historyKey, setHistoryKey] = useState(0);
+  const closeHistory = useCallback(() => setHistory(false), []);
+  const actor = user?.name || user?.email || "";
   const closeTour = useCallback(() => { markTourSeen(); setTour(null); }, []);
   const tourTab = useCallback((x: TourTab) => setTab(x), []);
 
@@ -245,14 +252,23 @@ function Workspace({ initial, cloud, user, readOnly = false, t, lang, onLang, on
       return;
     }
     version.current = r.version;
+    // The history entry is worked out from the two saved versions; the plan is already safe if recording it fails.
+    const entry = describeSave(lastSaved.current, doc);
+    if (entry) void addEvent(cloudId, actor, entry).then(() => setHistoryKey((k) => k + 1)).catch(() => undefined);
     lastSaved.current = doc;
     if (pending.current) void flush(); else setStatus("saved");
-  }, [cloudId]);
+  }, [cloudId, actor]);
 
   useEffect(() => {
     if (readOnly || plan === lastSaved.current) return;
     if (!cloudId) {
-      const h = window.setTimeout(() => { setStatus(saveLocalPlan(plan) ? "saved" : "error"); lastSaved.current = plan; }, 300);
+      const h = window.setTimeout(() => {
+        const ok = saveLocalPlan(plan);
+        setStatus(ok ? "saved" : "error");
+        const entry = ok ? describeSave(lastSaved.current, plan) : null;
+        if (entry) { pushLocalHistory(entry); setHistoryKey((k) => k + 1); }
+        lastSaved.current = plan;
+      }, 300);
       return () => window.clearTimeout(h);
     }
     pending.current = plan;
@@ -308,7 +324,8 @@ function Workspace({ initial, cloud, user, readOnly = false, t, lang, onLang, on
         <Brand />
         <span className="top-sep" aria-hidden="true" />
         {user && <button type="button" className="icon-btn back" title={t("backToPlans")} aria-label={t("backToPlans")} onClick={back}><ChevronLeft size={18} /></button>}
-        <span className="plan-name" title={plan.name}>{plan.name}</span>
+        {readOnly ? <span className="plan-name" title={plan.name}>{plan.name}</span>
+          : <EditableName className="plan-name" value={plan.name} label={t("renamePlan")} onCommit={(name) => store.apply((d) => { d.name = name; })} />}
         <span className="top-sep" aria-hidden="true" />
         <nav className="tabs" aria-label="Sections">
           {tabs.filter((x) => !readOnly || (x.id !== "settings" && x.id !== "progress")).map((x) => (
@@ -318,13 +335,13 @@ function Workspace({ initial, cloud, user, readOnly = false, t, lang, onLang, on
           ))}
         </nav>
         <span className="spacer" />
-        <span className="stats">
-          {leaves} {t("tasks")} · {plan.input.resources.length} {t("people")} · {t("recalculated")} {computed.elapsedMs < 10 ? computed.elapsedMs.toFixed(1) : Math.round(computed.elapsedMs)} ms
-        </span>
+        <div className="top-tools">
         {!readOnly && <button type="button" className={`icon-btn${tour !== null ? " on" : ""}`} title={t("tourStart")} aria-label={t("tourStart")} onClick={() => (tour === null ? setTour(0) : closeTour())}><Compass size={16} /></button>}
+        {!readOnly && <button type="button" className={`icon-btn${history ? " on" : ""}`} title={t("histTitle")} aria-label={t("histTitle")} onClick={() => setHistory((v) => !v)}><History size={16} /></button>}
         <button type="button" className="icon-btn" title={t("exportExcel")} aria-label={t("exportExcel")} onClick={() => downloadPlan(plan, computed.result, t)}><FileSpreadsheet size={16} /></button>
         <button type="button" className="icon-btn" disabled={!store.canUndo} title={t("undo")} aria-label={t("undo")} onClick={store.undo}><Undo2 size={16} /></button>
         <button type="button" className="icon-btn" disabled={!store.canRedo} title={t("redo")} aria-label={t("redo")} onClick={store.redo}><Redo2 size={16} /></button>
+        </div>
         {readOnly ? <span className="badge"><Eye size={12} /> {t("sharedBanner")}</span> : <span className={`save ${status}`} role="status" title={statusText}>
           {statusText}
           {status === "error" && cloudId && <button type="button" className="link" onClick={() => void flush()}>{t("retry")}</button>}
@@ -351,7 +368,8 @@ function Workspace({ initial, cloud, user, readOnly = false, t, lang, onLang, on
         {tab === "calendar" && <CalendarView store={store} t={t} lang={lang} onGoTo={(pid, tid) => { setProjectId(pid); setFocusTask(tid); setTab("plan"); }} />}
         {tab === "settings" && <SettingsView store={store} t={t} lang={lang} onLang={onLang} share={share} />}
       </main>
-      <Footer t={t} />
+      <Footer t={t} stats={`${leaves} ${t("tasks")} · ${plan.input.resources.length} ${t("people")} · ${t("recalculated")} ${computed.elapsedMs < 10 ? computed.elapsedMs.toFixed(1) : Math.round(computed.elapsedMs)} ms`} />
+      {history && !readOnly && <HistoryPanel cloudId={cloudId} refreshKey={historyKey} t={t} lang={lang} onClose={closeHistory} />}
       {tour !== null && <Tour t={t} step={tour} onStep={setTour} onTab={tourTab} onClose={closeTour} />}
     </div>
   );
