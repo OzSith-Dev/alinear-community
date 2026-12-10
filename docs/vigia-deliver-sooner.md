@@ -1,7 +1,7 @@
 # Vigía: suggestions to deliver sooner (add a person, or reorder the same team)
 
 Branch `vigia-reorder`, based on `main` at `685fc7b` (unchanged when the work started). Code commit:
-[`dbcee97`](https://github.com/OzSith-Dev/alinear-community/commit/dbcee97). Not merged into `main`, not deployed.
+[`dbcee97`](https://github.com/OzSith-Dev/alinear-community/commit/dbcee97). Merged into `main` and deployed to production on 2026-12-10.
 
 ## What changed
 
@@ -93,5 +93,4 @@ Tuesday 18:00 in both, nobody is overloaded, and both commitments stay on track.
 - The worked case is not loadable from the UI (the browser test injects it); adding a button would be a product
   decision.
 - Out of this phase, as agreed: automatic notices of opportunities and external approvals.
-- Not done: merge into `main`, deploy to preview or production, sync of the private `alinear-vigia` repository
-  (it is behind `main`, so the work was done here).
+- Not done: sync of the private `alinear-vigia` repository (it is behind `main`, so the work was done here).
