@@ -15,8 +15,8 @@
  * risk. Applying works the suggestions out again on the plan as it is then.
  */
 
-import { addDays, calendarIntervalsOn, type ScheduleResult } from "@alinear/scheduling";
-import { addToTask, resequence, type Plan } from "./model.ts";
+import { addDays, type ScheduleResult } from "@alinear/scheduling";
+import { addToTask, resequence, workingMinutes, type Plan } from "./model.ts";
 import { assessAll, forecast, protectedIntact, scopeLeaves, type Forecast } from "./vigia.ts";
 
 /** A promised delivery whose work would end at another moment. Protected ones never appear: they are left as they are. */
@@ -73,22 +73,7 @@ function projectEnd(r: ScheduleResult, ids: string[]): string | null {
   return end;
 }
 
-/** Working minutes of the plan's calendar between two local date-times: what "3 h sooner" is measured in. */
-export function workingMinutes(plan: Plan, from: string, to: string): number {
-  const cal = plan.input.calendars[0];
-  if (!cal || to <= from) return 0;
-  const minute = (dt: string): number => Number(dt.slice(11, 13)) * 60 + Number(dt.slice(14, 16));
-  let total = 0;
-  const day = new Date(`${from.slice(0, 10)}T00:00:00Z`);
-  for (let i = 0; i < 400; i++) {
-    const date = day.toISOString().slice(0, 10);
-    if (date > to.slice(0, 10)) break;
-    const lo = date === from.slice(0, 10) ? minute(from) : 0, hi = date === to.slice(0, 10) ? minute(to) : 1440;
-    for (const iv of calendarIntervalsOn(cal, date)) total += Math.max(0, Math.min(iv.end, hi) - Math.max(iv.start, lo));
-    day.setUTCDate(day.getUTCDate() + 1);
-  }
-  return total;
-}
+export { workingMinutes };
 
 /** Hands a whole task from one person to another, and lets the automatic order follow. */
 function handOver(plan: Plan, taskId: string, fromId: string, toId: string): boolean {

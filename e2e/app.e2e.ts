@@ -43,7 +43,33 @@ test("rows copied from a spreadsheet are pasted as tasks with hours and people",
   expect(after).toContain("Pasted one");
   const row = page.locator(".grid-row", { has: page.locator('input[value="Pasted one"]') });
   await expect(row.locator(".c-hours input")).toHaveValue("8");
-  await expect(row.locator(".c-people input")).toHaveValue("Zoe");
+  await expect(row.locator(".c-people .tag")).toContainText("Zoe");
+  await expect(row.locator(".c-people .tag-pct")).toHaveValue("100");
+  // Half of Zoe's day: the same hours take twice as long. A duration typed then sets the hours.
+  const finish = row.locator(".c-date input").last();
+  const was = await finish.inputValue();
+  await row.locator(".c-people .tag-pct").fill("50");
+  await row.locator(".c-people .tag-pct").press("Enter");
+  await expect(row.locator(".c-people .tag-pct")).toHaveValue("50");
+  await expect(finish).not.toHaveValue(was);
+  // Duration is worked out, not typed: 12 hours at half a day are three days.
+  await row.locator(".c-hours input").fill("12");
+  await row.locator(".c-hours input").press("Enter");
+  await expect(row.locator(".c-dur")).toHaveText("3 d");
+  await expect(row.locator(".c-dur input")).toHaveCount(0);
+  // Hours typed move the duration and the finish at once, without leaving the cell.
+  const moved = await finish.inputValue();
+  await row.locator(".c-hours input").fill("24");
+  await expect(row.locator(".c-dur")).not.toHaveText("3 d");
+  await expect(finish).not.toHaveValue(moved);
+  await expect(row.locator(".c-hours input")).toBeFocused();
+  await row.locator(".c-hours input").fill("12");
+  await expect(row.locator(".c-dur")).toHaveText("3 d");
+  // A finish before the start is refused.
+  await finish.fill("01-01-2020");
+  await finish.press("Enter");
+  await expect(page.locator(".notice")).toBeVisible();
+  await expect(row.locator(".c-hours input")).toHaveValue("12");
 });
 
 test("a row is dragged to another place and undo puts it back", async ({ page }) => {
@@ -54,7 +80,7 @@ test("a row is dragged to another place and undo puts it back", async ({ page })
   const b = await leaves.nth(1).locator(".c-name input").inputValue();
   await leaves.nth(0).hover();
   const target = await leaves.nth(1).boundingBox();
-  await leaves.nth(0).locator(".c-num").dragTo(leaves.nth(1), { targetPosition: { x: 200, y: target!.height - 4 } });
+  await leaves.nth(0).locator(".c-grip").dragTo(leaves.nth(1), { targetPosition: { x: 200, y: target!.height - 4 } });
   const after = await names(page);
   expect(after.indexOf(a)).toBeGreaterThan(after.indexOf(b));
   await page.getByRole("button", { name: "Undo" }).click();
@@ -106,12 +132,16 @@ test("a task waits for the previous one of the same person, and runs in parallel
   // Same person: the second waits for the first by itself, and starts later.
   await expect(link).toHaveValue(n);
   await expect(two.locator(".c-after")).toHaveClass(/auto/);
-  const startOf = (row: typeof one) => row.locator(".c-date").first().textContent();
+  const startOf = (row: typeof one) => row.locator(".c-date input").first().inputValue();
   expect(await startOf(two)).not.toBe(await startOf(one));
   // Another person takes it: no wait, both start together.
-  const people = two.locator(".c-people input");
-  await people.fill("Yan");
-  await people.press("Enter");
+  // The green plus lists the people of the team who are not on the task; a name typed there adds someone new.
+  await two.locator(".c-people .tag-x").click();
+  await two.locator(".c-people .tag-add").click();
+  await expect(page.locator(".pick .pick-item", { hasText: "Zoe" })).toBeVisible();
+  await page.locator(".pick .pick-new").fill("Yan");
+  await page.locator(".pick .pick-new").press("Enter");
+  await expect(two.locator(".c-people .tag")).toContainText("Yan");
   await expect(link).toHaveValue("");
   expect(await startOf(two)).toBe(await startOf(one));
   // Written as in Project: start-to-start with a lag; what is not understood is refused.
@@ -334,4 +364,55 @@ test("Vigía warns while there is still a way out, and approving it leaves the p
   await expect(delivery).toContainText("Beto Díaz");
   await expect(migration).toContainText("On track");
   await expect(migration).toContainText("Thu 14 Jan, 18:00");
+});
+
+test("columns are dragged wider and the line between the sheet and the chart is moved, and both are kept", async ({ page }) => {
+  await openSample(page);
+  const width = (sel: string) => page.locator(sel).first().evaluate((el) => Math.round(el.getBoundingClientRect().width));
+  const pull = async (sel: string, dx: number) => {
+    const b = (await page.locator(sel).first().boundingBox())!;
+    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(b.x + b.width / 2 + dx, b.y + b.height / 2, { steps: 4 });
+    await page.mouse.up();
+  };
+  const name = await width(".grid-head .c-name");
+  await pull(".grid-head .c-name .col-grip", 90);
+  expect(await width(".grid-head .c-name")).toBe(name + 90);
+  expect(await width(".grid-row:not(.add) .c-name")).toBe(name + 90);
+  // The sheet is wider than its side of the page: it scrolls sideways by itself.
+  expect(await page.locator(".grid.wide").evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+  const grid = await width(".grid.wide");
+  await pull(".split", -200);
+  expect(await width(".grid.wide")).toBe(grid - 200);
+  await page.reload();
+  await expect(page.locator(".grid-row:not(.add)").first()).toBeVisible();
+  expect(await width(".grid-head .c-name")).toBe(name + 90);
+  expect(await width(".grid.wide")).toBe(grid - 200);
+});
+
+test("the warning mark of a row opens Vigía with the ways out, and applying one clears the conflict", async ({ page }) => {
+  await openSample(page);
+  const first = page.locator(".grid-row:not(.add) .c-name input").first();
+  await first.focus();
+  await first.evaluate((el, text) => {
+    const data = new DataTransfer();
+    data.setData("text/plain", text);
+    el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+  }, "Clash one\t16\tUma\nClash two\t16\tUma\n");
+  const rows = page.locator(".grid-row:not(.add)");
+  const one = rows.filter({ has: page.locator('input[value="Clash one"]') });
+  const two = rows.filter({ has: page.locator('input[value="Clash two"]') });
+  const n = (await one.locator(".c-num .num").textContent())!.trim();
+  await two.locator(".c-after input").fill(`${n}SS`);
+  await two.locator(".c-after input").press("Enter");
+  await expect(two.locator(".mark-btn")).toBeVisible();
+  await two.locator(".mark-btn").click();
+  const dialog = page.locator(".issue-dialog");
+  await expect(dialog).toContainText("Uma");
+  await expect(dialog.locator(".way").first()).toBeVisible();
+  await dialog.locator(".way", { hasText: "waits for" }).first().getByRole("button", { name: "Apply" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(two.locator(".mark-btn")).toHaveCount(0);
+  await expect(one.locator(".mark-btn")).toHaveCount(0);
 });

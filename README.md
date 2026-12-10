@@ -13,8 +13,19 @@ all the projects of the plan. It never moves your plan on its own. You decide.
 
 ## What it does
 
-- **Task grid and Gantt chart.** Type tasks, hours, people and predecessors like in a spreadsheet. Sections, subtasks,
+- **Task grid and Gantt chart.** Type tasks, hours, people and predecessors like in a spreadsheet. The sheet shows
+  each row's actions, a tick to work on several rows at once, marks (done, over capacity, waiting for a date), the
+  name as a tree that folds, people as tags, duration in working days, start and finish with the time, and progress. Sections, subtasks,
   milestones, progress, undo and redo.
+- **Editable dates, shares and warnings.** Hours, start and finish can be typed, and the rest follows at once: duration is worked out from the hours and
+  from who is on the task (two people at full time do eight hours in half a day), a start holds the task until that
+  moment, a finish sets the hours that fit. The hours of a task with several people go to whoever is there to do
+  them, so it does not wait for somebody on leave; a person who is off on the days of a task is reported. Each person on a task carries the
+  share of their day they give to it (`Ana 50%`): with less than 100% the task takes longer, and two half-day tasks
+  fit side by side. The green plus lists the team with the hours each person has free over the project and how much
+  of them the project takes. Whatever does not hold together is reported on its row and in a strip above the sheet:
+  a start its predecessors do not allow, a task that cannot be placed, a person asked for more than their day
+  because tasks overlap. Nothing is fixed by itself.
 - **One task after another, or in parallel.** In a new plan a task waits by default for the previous row given to the
   same person, so nobody is planned on two things at once. To work in parallel, give the task to another person (it
   moves to that person's own order) or change its predecessors, written as in Microsoft Project: the row, the kind

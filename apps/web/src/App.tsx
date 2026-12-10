@@ -380,7 +380,7 @@ function Workspace({ initial, cloud, user, readOnly = false, startTab = "plan", 
       {!computed.result.ok && <div className="banner bad" role="alert"><TriangleAlert size={15} /> {t("errEngine")}</div>}
 
       <main className="main">
-        {tab === "plan" && activeProject && <PlanView store={store} projectId={activeProject} onProject={(id) => { setProjectId(id); setFocusTask(null); }} overloads={overloads} focusTask={focusTask} t={t} lang={lang} />}
+        {tab === "plan" && activeProject && <PlanView store={store} projectId={activeProject} onProject={(id) => { setProjectId(id); setFocusTask(null); }} overloads={overloads} focusTask={focusTask} onVigia={() => setTab("vigia")} t={t} lang={lang} />}
         {tab === "team" && <TeamView store={store} projectId={activeProject} onProject={setProjectId} onManage={() => setTab("settings")} t={t} lang={lang} />}
         {tab === "progress" && <ProgressView store={store} cloudId={readOnly ? null : cloudId} t={t} lang={lang} />}
         {tab === "time" && <TimeView store={store} t={t} lang={lang} />}

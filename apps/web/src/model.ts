@@ -7,7 +7,7 @@
  */
 
 import {
-  addDays, chileHolidayExceptions, isLocalDate, schedule,
+  addDays, calendarIntervalsOn, chileHolidayExceptions, isLocalDate, makeLocalDateTime, resourceIntervalsOn, schedule,
   type Assignment, type Calendar, type Conflict, type DependencyType, type ScheduleInput, type ScheduleResult, type Task, type TimeInterval, type Weekday,
 } from "@alinear/scheduling";
 
@@ -607,6 +607,264 @@ export function setWorkMinutes(plan: Plan, id: string, minutes: number): void {
   if (!t || t.kind !== "task") return;
   t.workMinutes = Math.max(0, Math.round(minutes));
   shareWork(plan, t);
+}
+
+// ------------------------------------------------------------------ duration and dates typed by hand
+
+/** Working minutes of the plan's calendar between two local date-times. */
+export function workingMinutes(plan: Plan, from: string, to: string): number {
+  const cal = plan.input.calendars[0];
+  if (!cal || to <= from) return 0;
+  const minute = (dt: string): number => Number(dt.slice(11, 13)) * 60 + Number(dt.slice(14, 16));
+  let total = 0;
+  const day = new Date(`${from.slice(0, 10)}T00:00:00Z`);
+  for (let i = 0; i < 1500; i++) {
+    const date = day.toISOString().slice(0, 10);
+    if (date > to.slice(0, 10)) break;
+    const lo = date === from.slice(0, 10) ? minute(from) : 0, hi = date === to.slice(0, 10) ? minute(to) : 1440;
+    for (const iv of calendarIntervalsOn(cal, date)) total += Math.max(0, Math.min(iv.end, hi) - Math.max(iv.start, lo));
+    day.setUTCDate(day.getUTCDate() + 1);
+  }
+  return total;
+}
+
+/**
+ * Working days between two moments, each day counted by the share of it that is used: a whole short Friday is one
+ * day, from Wednesday 16:00 to Thursday 16:00 is one day too.
+ */
+export function durationDays(plan: Plan, from: string, to: string): number {
+  const cal = plan.input.calendars[0];
+  if (!cal || to <= from) return 0;
+  const minute = (dt: string): number => Number(dt.slice(11, 13)) * 60 + Number(dt.slice(14, 16));
+  let days = 0;
+  for (let date = from.slice(0, 10), i = 0; date <= to.slice(0, 10) && i < 3000; date = addDays(date, 1), i++) {
+    const ivs = calendarIntervalsOn(cal, date);
+    const whole = ivs.reduce((n, iv) => n + iv.end - iv.start, 0);
+    if (!whole) continue;
+    const lo = date === from.slice(0, 10) ? minute(from) : 0, hi = date === to.slice(0, 10) ? minute(to) : 1440;
+    days += ivs.reduce((n, iv) => n + Math.max(0, Math.min(iv.end, hi) - Math.max(iv.start, lo)), 0) / whole;
+  }
+  return days;
+}
+
+/** The working minutes that a number of working days holds counted from a moment: the other way round of durationDays. */
+export function minutesForDays(plan: Plan, from: string, days: number): number {
+  const cal = plan.input.calendars[0];
+  if (!cal) return Math.round(days * dayMinutes(plan));
+  const minute = Number(from.slice(11, 13)) * 60 + Number(from.slice(14, 16));
+  let left = days, total = 0;
+  for (let date = from.slice(0, 10), i = 0; left > 1e-9 && i < 3000; date = addDays(date, 1), i++) {
+    const ivs = calendarIntervalsOn(cal, date);
+    const whole = ivs.reduce((n, iv) => n + iv.end - iv.start, 0);
+    if (!whole) continue;
+    const here = ivs.reduce((n, iv) => n + Math.max(0, iv.end - Math.max(iv.start, i === 0 ? minute : 0)), 0);
+    const take = Math.min(here, left * whole);
+    total += take;
+    left -= take / whole;
+  }
+  return Math.round(total);
+}
+
+/** How many full days of work a day of the task is: the shares of its people added up (Ana and Beto 50% = 1.5); 1 with nobody on it. */
+export function unitsOf(plan: Plan, taskId: string): number {
+  const mine = plan.input.assignments.filter((a) => a.taskId === taskId);
+  if (!mine.length) return 1;
+  return mine.reduce((n, a) => n + (a.mode.kind === "percent" ? a.mode.percent : 100), 0) / 100;
+}
+
+/**
+ * Reads a date typed in the sheet: "13-01-2027", "13-01-2027 09:00", "13/1/2027" or "2027-01-13". Without a time, a
+ * start is the beginning of that working day and a finish its end. Null when it is not a date.
+ */
+export function parseStamp(plan: Plan, text: string, edge: "start" | "finish"): string | null {
+  const v = text.trim();
+  const a = /^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})(?:[ T]+(\d{1,2}):(\d{2}))?$/.exec(v);
+  const b = a ? null : /^(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T]+(\d{1,2}):(\d{2}))?$/.exec(v);
+  if (!a && !b) return null;
+  const [y, m, d] = a ? [a[3]!, a[2]!, a[1]!] : [b![1]!, b![2]!, b![3]!];
+  const date = `${y}-${m.padStart(2, "0")}-${d.padStart(2, "0")}`;
+  if (!isLocalDate(date)) return null;
+  const hh = (a ?? b)![4], mm = (a ?? b)![5];
+  if (hh !== undefined && mm !== undefined) {
+    const minutes = Number(hh) * 60 + Number(mm);
+    return minutes < 24 * 60 && Number(mm) < 60 ? makeLocalDateTime(date, minutes) : null;
+  }
+  const cal = plan.input.calendars[0];
+  const ivs = cal ? calendarIntervalsOn(cal, date) : [];
+  return makeLocalDateTime(date, edge === "start" ? ivs[0]?.start ?? plan.settings.dayStart : ivs[ivs.length - 1]?.end ?? plan.settings.dayEnd);
+}
+
+/**
+ * Sets the duration of a task, as in Project with its people fixed: the hours of work follow (days × the working
+ * day × the shares of its people), and the engine works out the finish. "3", "3d", "2,5 d" or "12h".
+ */
+export function setDuration(plan: Plan, taskId: string, text: string, start?: string | null): boolean {
+  const t = find(plan, taskId);
+  const m = /^(\d+(?:[.,]\d+)?)\s*([a-zA-Zíá]*)$/.exec(text.trim());
+  if (!t || t.kind !== "task" || !m) return false;
+  const n = Number(m[1]!.replace(",", "."));
+  const unit = (m[2] || "d").toLowerCase();
+  const per = unit.startsWith("d") ? dayMinutes(plan) : unit.startsWith("h") ? 60 : null;
+  if (per === null || !(n > 0)) return false;
+  // From the start the task has, the days are the days of the calendar: a short Friday counts as the day it is.
+  const span = start && unit.startsWith("d") ? minutesForDays(plan, start, n) : n * per;
+  setWorkMinutes(plan, taskId, Math.round(span * unitsOf(plan, taskId)));
+  return true;
+}
+
+/** A start typed by hand: the task goes no earlier than it. Null takes the date off and leaves the task to its links. */
+export function setStart(plan: Plan, taskId: string, start: string | null): boolean {
+  const t = find(plan, taskId);
+  if (!t || t.kind === "summary") return false;
+  if (start === null) delete t.startNoEarlierThan; else t.startNoEarlierThan = start;
+  return true;
+}
+
+/** A finish typed by hand: the hours of the task become what fits between its start and that moment. */
+export function setFinish(plan: Plan, taskId: string, start: string, finish: string): "before_start" | "not_task" | null {
+  const t = find(plan, taskId);
+  if (!t || t.kind !== "task") return "not_task";
+  const minutes = workingMinutes(plan, start, finish);
+  if (minutes <= 0) return "before_start";
+  setWorkMinutes(plan, taskId, Math.round(minutes * unitsOf(plan, taskId)));
+  return null;
+}
+
+/** What a person has, and what is taken, over the days a project runs. All in minutes. */
+export interface Availability {
+  /** Hours the person works from the first to the last day of the project: their calendar less their time off. */
+  capacityMinutes: number;
+  /** Planned for them in this project, and in the other projects on those same days. */
+  projectMinutes: number;
+  otherMinutes: number;
+  freeMinutes: number;
+  /** Share of their hours that this project takes, 0 to 100 (it can pass 100 when they are asked for too much). */
+  percent: number;
+}
+
+/** A person's hours over the span of a project: from its start to its last planned day (four weeks when nothing is planned yet). */
+export function availabilityOf(plan: Plan, result: ScheduleResult, resourceId: string, projectId: string): Availability {
+  const project = plan.input.projects.find((p) => p.id === projectId);
+  const zero = { capacityMinutes: 0, projectMinutes: 0, otherMinutes: 0, freeMinutes: 0, percent: 0 };
+  if (!project) return zero;
+  const from = project.startAt.slice(0, 10);
+  const mine = new Set(plan.input.tasks.filter((t) => t.projectId === projectId).map((t) => t.id));
+  let to = "";
+  for (const id of mine) { const f = result.tasks[id]?.finish?.slice(0, 10); if (f && f > to) to = f; }
+  if (!to || to < from) to = addDays(from, 27);
+  const cal = calendarOf(plan, resourceId);
+  const absences = plan.input.absences.filter((x) => x.resourceId === resourceId);
+  let capacityMinutes = 0;
+  for (let d = from, i = 0; d <= to && i < 1500; d = addDays(d, 1), i++) for (const iv of resourceIntervalsOn(cal, absences, d)) capacityMinutes += iv.end - iv.start;
+  let projectMinutes = 0, otherMinutes = 0;
+  for (const a of Object.values(result.assignments)) {
+    if (a.resourceId !== resourceId) continue;
+    for (const day of a.distribution) {
+      if (day.date < from || day.date > to) continue;
+      if (mine.has(a.taskId)) projectMinutes += day.minutes; else otherMinutes += day.minutes;
+    }
+  }
+  return { capacityMinutes, projectMinutes, otherMinutes, freeMinutes: Math.max(0, capacityMinutes - projectMinutes - otherMinutes), percent: capacityMinutes ? Math.round((projectMinutes / capacityMinutes) * 100) : 0 };
+}
+
+/**
+ * The hours of a task among its people so that it ends as soon as it can: from its start, each one works the time
+ * they have (their calendar less their time off, at their share) until the hours are done. Somebody on leave does
+ * less and the others more, instead of the task waiting for them. Null when nobody has time.
+ */
+export function splitByAvailability(plan: Plan, taskId: string, start: string, workMinutes: number): Map<string, number> | null {
+  const mine = plan.input.assignments.filter((a) => a.taskId === taskId);
+  const got = mine.map(() => 0);
+  const first = Number(start.slice(11, 13)) * 60 + Number(start.slice(14, 16));
+  let left = workMinutes;
+  for (let date = start.slice(0, 10), i = 0; left > 1e-6 && i < 1500; date = addDays(date, 1), i++) {
+    const ivs = mine.map((a) => resourceIntervalsOn(calendarOf(plan, a.resourceId), plan.input.absences.filter((x) => x.resourceId === a.resourceId), date)
+      .map((iv) => ({ start: Math.max(iv.start, i === 0 ? first : 0), end: iv.end })).filter((iv) => iv.end > iv.start));
+    const cuts = [...new Set(ivs.flatMap((list) => list.flatMap((iv) => [iv.start, iv.end])))].sort((a, b) => a - b);
+    for (let k = 0; k + 1 < cuts.length && left > 1e-6; k++) {
+      const a = cuts[k]!, b = cuts[k + 1]!;
+      const rate = mine.map((x, j) => (ivs[j]!.some((iv) => iv.start <= a && iv.end >= b) ? (x.mode.kind === "percent" ? x.mode.percent : 100) / 100 : 0));
+      const all = rate.reduce((n, r) => n + r, 0) * (b - a);
+      if (all <= 0) continue;
+      const part = Math.min(1, left / all);
+      rate.forEach((r, j) => { got[j]! += r * (b - a) * part; });
+      left -= all * part;
+    }
+  }
+  if (left > 1e-6) return null;
+  // Whole minutes that add up to the hours of the task: what rounding leaves goes to whoever does the most.
+  const whole = got.map((m) => Math.floor(m));
+  whole[got.indexOf(Math.max(...got))]! += workMinutes - whole.reduce((n, m) => n + m, 0);
+  return new Map(mine.map((a, j) => [a.id, whole[j]!] as const));
+}
+
+/**
+ * Shares the hours of every task with several people by who is there to do them. Tasks already started keep the
+ * split they have. A task moves when the one before it ends sooner, so it is worked out again until nothing changes.
+ */
+export function rebalance(plan: Plan): boolean {
+  let changed = false;
+  for (let pass = 0; pass < 5; pass++) {
+    const { result } = compute(plan);
+    let moved = false;
+    for (const t of plan.input.tasks) {
+      if (t.kind !== "task" || t.workMinutes <= 0 || t.actualStart || (t.percentComplete ?? 0) > 0) continue;
+      const mine = plan.input.assignments.filter((a) => a.taskId === t.id);
+      const start = result.tasks[t.id]?.start;
+      if (mine.length < 2 || !start || mine.some((a) => a.mode.kind !== "percent")) continue;
+      const split = splitByAvailability(plan, t.id, start, t.workMinutes);
+      if (!split) continue;
+      for (const a of mine) { const m = split.get(a.id)!; if (a.workMinutes !== m) { a.workMinutes = m; moved = true; } }
+    }
+    if (!moved) break;
+    changed = true;
+  }
+  return changed;
+}
+
+/** Something in the plan that does not hold together, on one row. */
+export type Issue =
+  /** The start typed cannot be kept: the links, the start of the project or a day off put the task later. */
+  | { kind: "start_pushed"; taskId: string; typed: string; actual: string }
+  /** A person is asked for more than their day because this task runs at the same time as others. */
+  | { kind: "overlap"; taskId: string; resourceId: string; otherIds: string[]; from: string; to: string; excessMinutes: number }
+  /** Somebody on the task is off (leave, holidays) on days the task runs. Their part is done by the others or waits for them. */
+  | { kind: "away"; taskId: string; resourceId: string; from: string; to: string; reason: string }
+  /** Hours and people, but the engine could not place it (nobody available, or it waits for something unplaced). */
+  | { kind: "unplaced"; taskId: string };
+
+/** The last day a moment belongs to: midnight is the end of the day before. */
+const lastDay = (dt: string): string => (dt.slice(11, 16) === "00:00" ? addDays(dt.slice(0, 10), -1) : dt.slice(0, 10));
+
+/** The whole days a person is off between two dates, that would otherwise be working days for them. */
+export function awayBetween(plan: Plan, resourceId: string, from: string, to: string): Array<{ from: string; to: string; reason?: string }> {
+  const cal = calendarOf(plan, resourceId);
+  return plan.input.absences.filter((x) => x.resourceId === resourceId && !x.intervals && x.from <= to && x.to >= from)
+    .map((x) => ({ from: x.from < from ? from : x.from, to: x.to > to ? to : x.to, ...(x.reason ? { reason: x.reason } : {}) }))
+    .filter((x) => { for (let d = x.from, i = 0; d <= x.to && i < 400; d = addDays(d, 1), i++) if (calendarIntervalsOn(cal, d).length) return true; return false; });
+}
+
+/** Every issue of the plan as it stands, row by row. Reported, never fixed: the lead decides. */
+export function issuesOf(plan: Plan, result: ScheduleResult, over: Overload[]): Issue[] {
+  const out: Issue[] = [];
+  for (const t of plan.input.tasks) {
+    const s = result.tasks[t.id];
+    if (t.kind === "task" && t.workMinutes > 0 && s && !s.scheduled) out.push({ kind: "unplaced", taskId: t.id });
+    // A start that only skips a night or a weekend is kept; one that loses working time is not.
+    if (t.startNoEarlierThan && !t.actualStart && s?.start && s.start > t.startNoEarlierThan && workingMinutes(plan, t.startNoEarlierThan, s.start) > 0) {
+      out.push({ kind: "start_pushed", taskId: t.id, typed: t.startNoEarlierThan, actual: s.start });
+    }
+    if (t.kind === "task" && (t.percentComplete ?? 0) < 100 && s?.start && s.finish) {
+      for (const a of plan.input.assignments) {
+        if (a.taskId !== t.id) continue;
+        for (const x of awayBetween(plan, a.resourceId, s.start.slice(0, 10), lastDay(s.finish))) out.push({ kind: "away", taskId: t.id, resourceId: a.resourceId, from: x.from, to: x.to, reason: x.reason ?? "" });
+      }
+    }
+  }
+  for (const o of over) for (const id of o.taskIds) {
+    out.push({ kind: "overlap", taskId: id, resourceId: o.resourceId, otherIds: o.taskIds.filter((x) => x !== id), from: o.from, to: o.to, excessMinutes: o.excessMinutes });
+  }
+  return out;
 }
 
 /** Adds a person to a task at full dedication; the hours of the task are shared again between everyone on it. */

@@ -4,7 +4,7 @@
  */
 
 import { useCallback, useMemo, useRef, useState } from "react";
-import { compute, resequence, type Computed, type Plan } from "./model.ts";
+import { compute, rebalance, resequence, type Computed, type Plan } from "./model.ts";
 
 export interface PlanStore {
   plan: Plan;
@@ -43,6 +43,8 @@ export function usePlanStore(initial: Plan): PlanStore {
     if (fn(draft) === false) return;
     // Rows moved, removed or given to someone else: the automatic order follows, in the same undo step.
     resequence(draft);
+    // And the hours of a task with several people go to whoever is there to do them.
+    rebalance(draft);
     push(draft);
   }, [push]);
 
