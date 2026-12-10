@@ -837,11 +837,11 @@ table.sched-table tfoot th { font-weight: 700; }
 .grid-row.milestone .c-name .cell { font-style: italic; }
 .grid.wide .c-hours { width: 56px; }
 .grid.wide .c-people { width: 180px; overflow: hidden; }
-.tags { display: flex; align-items: center; gap: 4px; padding: 0 4px 0 6px; width: 100%; overflow: hidden; }
-.tag { flex: 0 1 auto; min-width: 0; display: inline-flex; align-items: center; gap: 3px; height: 22px; padding: 0 4px 0 8px; border-radius: 6px; background: color-mix(in srgb, var(--info) 14%, var(--panel)); color: var(--info); font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tags { display: flex; align-items: center; gap: 4px; padding: 0 4px 0 6px; width: 100%; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+.tag { flex: none; display: inline-flex; align-items: center; gap: 3px; height: 22px; padding: 0 4px 0 8px; border-radius: 6px; background: color-mix(in srgb, var(--info) 14%, var(--panel)); color: var(--info); font-size: 12px; font-weight: 600; white-space: nowrap; }
 .tag-x { flex: none; display: grid; place-items: center; width: 14px; height: 14px; border: 0; border-radius: 4px; background: transparent; color: inherit; padding: 0; opacity: .6; cursor: pointer; }
 .tag-x:hover { opacity: 1; background: color-mix(in srgb, var(--info) 22%, transparent); }
-.tag-add { flex: none; margin-left: auto; display: grid; place-items: center; width: 20px; height: 20px; border: 0; border-radius: 6px; background: var(--green); color: #fff; padding: 0; cursor: pointer; opacity: 0; transition: opacity .12s; }
+.tag-add { flex: none; position: sticky; right: 0; margin-left: auto; display: grid; place-items: center; width: 20px; height: 20px; border: 0; border-radius: 6px; background: var(--green); color: #fff; padding: 0; cursor: pointer; opacity: 0; transition: opacity .12s; }
 .grid-row:hover .tag-add, .grid-row.sel .tag-add, .tag-add:focus-visible { opacity: 1; }
 .tag-add:hover { transform: scale(1.12); }
 @media (hover: none) { .tag-add { opacity: 1; } }
@@ -916,9 +916,11 @@ table.sched-table tfoot th { font-weight: 700; }
 .pick-bar.over i:first-child { background: var(--bad); }
 
 /* ---- share of the day a person gives to a task: on the tag, and chosen before adding ---- */
-.tag-pct { width: 3ch; margin-left: 4px; padding: 0; border: 0; border-bottom: 1px dotted currentColor; background: transparent; color: inherit; font: inherit; font-size: 11px; font-variant-numeric: tabular-nums; text-align: right; opacity: .8; }
+/* The name gives way when the cell is narrow; the share and the cross always stay in sight. */
+.tag-name { max-width: 7ch; overflow: hidden; text-overflow: ellipsis; }
+.tag-pct { flex: none; width: 3ch; margin-left: 1px; padding: 0; border: 0; border-bottom: 1px dotted currentColor; background: transparent; color: inherit; font: inherit; font-size: 11px; font-variant-numeric: tabular-nums; text-align: right; opacity: .8; }
 .tag-pct:focus { outline: none; border-bottom-style: solid; opacity: 1; }
-.tag-sign { font-style: normal; font-size: 11px; opacity: .8; }
+.tag-sign { flex: none; font-style: normal; font-size: 11px; opacity: .8; }
 .tag.part { background: var(--amber-soft, rgba(217, 119, 6, .14)); }
 .pick-share { display: flex; align-items: center; gap: 4px; padding: 6px 10px; border-bottom: 1px solid var(--line); font-size: 11px; color: var(--muted); }
 .pick-share span { margin-right: auto; }
