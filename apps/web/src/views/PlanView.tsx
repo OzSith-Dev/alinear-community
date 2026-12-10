@@ -16,7 +16,7 @@ const ROW_H = 34;
 /** Width of the columns before the name: actions, tick, number, marks and grip. */
 const LEAD_W = 122 + 26 + 30 + 40 + 18;
 /** The columns whose width can be dragged, with the width they start with and the least they can have. */
-const COLS = { name: 256, hours: 56, people: 180, dur: 78, start: 126, finish: 126, after: 108, done: 96 };
+const COLS = { name: 256, hours: 56, people: 260, dur: 78, start: 126, finish: 126, after: 108, done: 96 };
 const COL_MIN: Record<ColKey, number> = { name: 140, hours: 44, people: 90, dur: 56, start: 92, finish: 92, after: 64, done: 70 };
 const COL_MAX = 720;
 type ColKey = keyof typeof COLS;
@@ -78,7 +78,7 @@ function PeopleCell({ plan, taskId, labels, availability, away, onCommit }: {
   return (
     <span className="tags">
       {mine.map((m) => (
-        <span key={m.id} className={`tag${m.pct < 100 ? " part" : ""}`}>{m.name}
+        <span key={m.id} className={`tag${m.pct < 100 ? " part" : ""}`} title={m.text}><span className="tag-name">{m.name}</span>
           <input key={m.pct} className="tag-pct" inputMode="numeric" defaultValue={m.pct} title={labels.shareOf(m.name)} aria-label={labels.shareOf(m.name)}
             onFocus={(e) => e.currentTarget.select()} onBlur={(e) => { reshare(m.id, e.currentTarget.value); e.currentTarget.value = String(m.pct); }}
             onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); if (e.key === "Escape") { e.currentTarget.value = String(m.pct); e.currentTarget.blur(); } }} /><i className="tag-sign" aria-hidden="true">%</i>
