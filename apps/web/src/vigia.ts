@@ -592,7 +592,7 @@ function memoKey(plan: Plan, commitment: Commitment, now: string, windows: boole
 /** The option a block of a window is checked for, or null to look for every option. */
 type Only = Extract<Option, { kind: "reassign" | "share" }> | null;
 
-function assessAt(plan: Plan, commitment: Commitment, now: string, windows: boolean, only: Only): Assessment {
+function assessAt(plan: Plan, commitment: Commitment, now: string, windows: boolean, only: Only, statusOnly = false): Assessment {
   const commitmentId = commitment.id;
   const fc = forecast(plan, now);
   const leaves = scopeLeaves(plan, commitment.taskId);
@@ -619,6 +619,8 @@ function assessAt(plan: Plan, commitment: Commitment, now: string, windows: bool
 
   const base = { commitmentId, promised, needMinutes: people.reduce((n, p) => n + p.needMinutes, 0), freeMinutes: people.reduce((n, p) => n + p.freeMinutes, 0), gapMinutes, people, linkedFinish, firstViable, protectedIds };
   if (gapMinutes === 0 && !late) return { status: "on_track", ...base, options: [], canKeepPromise: true };
+  // Asked only whether it is at risk: the ways out, which cost the most, are not looked for.
+  if (statusOnly) return { status: "at_risk", ...base, options: [], canKeepPromise: false };
 
   const options: Option[] = [];
   const resources = new Map(plan.input.resources.map((r) => [r.id, r] as const));
@@ -721,6 +723,14 @@ function assessAt(plan: Plan, commitment: Commitment, now: string, windows: bool
   return { status: "at_risk", ...base, options, canKeepPromise };
 }
 
+/**
+ * Only the status of each commitment (on track, at risk, needs an update, done), without looking for ways out: what
+ * a count of notices or a check that nothing new is put at risk needs. The figures of each card are the same.
+ */
+export function statusAll(plan: Plan, now: string): Assessment[] {
+  return (plan.commitments ?? []).map((c) => assessAt(plan, c, now, false, null, true));
+}
+
 /** "Can I promise this date?": the same assessment for a date that is not saved anywhere. */
 export function canPromise(plan: Plan, taskId: string, promised: string, now: string): Assessment {
   return assess(plan, { id: "ask", name: "", taskId, promised, protected: false }, now);
@@ -774,7 +784,8 @@ export type Approval = "applied" | "gone" | "changed";
 export function approve(plan: Plan, commitmentId: string, option: Option, now: string): Approval {
   const c = plan.commitments?.find((x) => x.id === commitmentId);
   if (!c) return "gone";
-  const fresh = sameOption(assess(plan, c, now, false), option);
+  // Only the option seen is looked for again, on the plan as it is at this moment and at the clock given.
+  const fresh = sameOption(assessAt(plan, c, now, false, option.kind === "reassign" || option.kind === "share" ? option : null), option);
   if (!fresh) return "gone";
   if (changedMaterially(option, fresh)) return "changed";
   const next = applyOption(plan, commitmentId, fresh);

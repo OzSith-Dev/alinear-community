@@ -19,7 +19,7 @@
 
 import { addDays, type ScheduleResult } from "@alinear/scheduling";
 import { addToTask, markStart, rebalance, resequence, startKind, workingMinutes, type Plan, type StartKind } from "./model.ts";
-import { assessAll, forecast, missingOf, protectedIntact, scopeLeaves, type Assessment, type Forecast, type Missing } from "./vigia.ts";
+import { forecast, missingOf, protectedIntact, scopeLeaves, statusAll, type Assessment, type Forecast, type Missing } from "./vigia.ts";
 
 /** A promised delivery whose work would end at another moment. Protected ones never appear: they are left as they are. */
 export interface GainImpact { commitmentId: string; from: string | null; to: string | null }
@@ -115,7 +115,7 @@ const key = (g: Gain): string => (g.kind === "add" ? `add|${g.taskId}|${g.resour
  * The projects that get no suggestion at `now`, and why. `assessed` may be given when the commitments were already
  * assessed at that clock.
  */
-export function gainHolds(plan: Plan, now: string, fc: Forecast = forecast(plan, now), assessed: Assessment[] = assessAll(plan, now, false)): GainHold[] {
+export function gainHolds(plan: Plan, now: string, fc: Forecast = forecast(plan, now), assessed: Assessment[] = statusAll(plan, now)): GainHold[] {
   const out: GainHold[] = [];
   const projectOf = new Map(plan.input.tasks.map((t) => [t.id, t.projectId] as const));
   const over = new Set<string>();
@@ -153,7 +153,7 @@ export function keptStarts(plan: Plan, now: string): KeptStart[] {
  * Every suggestion for each project still open at `now`, the recommended one of each project first. Projects whose
  * end today cannot be trusted get none: see `gainHolds`.
  */
-export function gains(plan: Plan, now: string, assessed?: Assessment[]): Gain[] {
+export function gains(plan: Plan, now: string, assessed?: Assessment[], only?: Gain): Gain[] {
   const fc = forecast(plan, now);
   const base = overload(fc.result);
   const held = new Set(gainHolds(plan, now, fc, assessed).map((h) => h.projectId));
@@ -163,7 +163,7 @@ export function gains(plan: Plan, now: string, assessed?: Assessment[]): Gain[] 
   const endOf = (f: Forecast, taskId: string): string | null =>
     f.result.tasks[taskId]?.finish ?? scopeLeaves(plan, taskId).map((id) => f.result.tasks[id]?.finish ?? null).reduce((a: string | null, b) => (a === null ? b : b === null ? a : a > b ? a : b), null);
   let risky: Set<string> | null = null;
-  const atRisk = (p: Plan): Set<string> => new Set(assessAll(p, now, false).filter((a) => a.status === "at_risk").map((a) => a.commitmentId));
+  const atRisk = (p: Plan): Set<string> => new Set(statusAll(p, now).filter((a) => a.status === "at_risk").map((a) => a.commitmentId));
   /** The checks that cost the most, kept for the candidates that already end sooner without overloading anyone. */
   const safe = (trial: Plan): boolean => {
     if (!commitments.length) return true;
@@ -179,7 +179,7 @@ export function gains(plan: Plan, now: string, assessed?: Assessment[]): Gain[] 
   const out: Gain[] = [];
   let trials = 0;
   for (const p of plan.input.projects) {
-    if (held.has(p.id)) continue;
+    if (held.has(p.id) || (only && only.projectId !== p.id)) continue;
     const ids = fc.input.tasks.filter((t) => t.projectId === p.id).map((t) => t.id);
     const from = projectEnd(fc.result, ids);
     if (!from || from <= now) continue;
@@ -190,6 +190,7 @@ export function gains(plan: Plan, now: string, assessed?: Assessment[]): Gain[] 
     // ---- add a person ----
     const found: Gain[] = [];
     for (const t of open) {
+      if (only && (only.kind !== "add" || only.taskId !== t.id)) continue;
       const on = plan.input.assignments.filter((a) => a.taskId === t.id).map((a) => a.resourceId);
       const wanted = new Set(on.map((id) => profileOf.get(id)).filter((x): x is string => !!x));
       if (!wanted.size) continue;
@@ -212,7 +213,7 @@ export function gains(plan: Plan, now: string, assessed?: Assessment[]): Gain[] 
     const begun = (id: string): boolean => { const t = plan.input.tasks.find((x) => x.id === id); return !t || (t.percentComplete ?? 0) > 0 || !!t.actualStart || (plan.timeLog ?? []).some((e) => e.taskId === id); };
     const side: Gain[] = [];
     for (const t of open) {
-      if (begun(t.id)) continue;
+      if (begun(t.id) || (only && (only.kind !== "parallel" || only.taskId !== t.id))) continue;
       const on = plan.input.assignments.filter((a) => a.taskId === t.id).map((a) => a.resourceId);
       let best: { gain: Gain; trial: Plan } | null = null;
       for (const fromId of on) {
@@ -235,7 +236,7 @@ export function gains(plan: Plan, now: string, assessed?: Assessment[]): Gain[] 
     options.push(...side.sort((a, b) => a.to.localeCompare(b.to)).slice(0, PER_PROJECT));
 
     // ---- the same team, in another order ----
-    const again = reorder(plan, now, fc, base, p.id, ids, from);
+    const again = only && only.kind !== "reorder" ? null : reorder(plan, now, fc, base, p.id, ids, from);
     if (again && safe(again.trial)) options.push({ kind: "reorder", moves: again.moves, ...common(again.tf, again.to, 0) });
 
     // ---- which one ----
@@ -317,7 +318,8 @@ function reorder(plan: Plan, now: string, fc: Forecast, base: Map<string, number
  * plan and the change is made only if the same one is still there; false, leaving the plan alone, when it is not.
  */
 export function applyGain(plan: Plan, gain: Gain, now: string): boolean {
-  const fresh = gains(plan, now).find((g) => key(g) === key(gain));
+  // Only the suggestion seen is worked out again, on the plan as it is at this moment.
+  const fresh = gains(plan, now, undefined, gain).find((g) => key(g) === key(gain));
   if (!fresh) return false;
   if (fresh.kind === "add") return addToTask(plan, fresh.taskId, fresh.resourceId);
   if (fresh.kind === "parallel") return handOver(plan, fresh.taskId, fresh.fromId, fresh.toId);

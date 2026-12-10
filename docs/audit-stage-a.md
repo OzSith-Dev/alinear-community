@@ -38,7 +38,14 @@ protected dates and the lead's approval work as before.
   takes about 2.6 s (it was about 6.3 s on `main` before this change, measured the same way). The windows add about
   0.6 s of that; each block checked costs about 65 ms there, so a window that stays open for all 24 blocks could add
   about 1.6 s to one commitment. On the worked case a full assessment is about 8 ms.
-- The work runs in the browser's main thread: on a plan of that size the tab is unresponsive for those seconds.
+- That work now runs in a web worker (`apps/web/src/vigia.worker.ts`, `vigia-client.ts`), started for each version
+  of the plan and stopped as soon as a newer one arrives. On the plan of 180 tasks, in the browser test, another tab
+  opened in about 350 ms while Vigía was still working, and the longest main-thread task meanwhile was about 160 ms.
+- While it works, the last answer stays on screen, faded and marked as from before the change, and its buttons are
+  off. An answer is shown as current only for the plan object and clock it was worked out for.
+- At a click, the clock is read then (the real time to the minute; only a demonstration plan has a simulated clock)
+  and only the option seen is checked again on the plan as it is: about 120 ms on the large plan, on the main thread,
+  because that check is the one that decides.
 - The history does not record a start being classified.
 - Suggestions that were shown before for a project with somebody overloaded (for instance "add Beto" on the worked
   case before the bad news) are gone on purpose.
@@ -56,6 +63,8 @@ protected dates and the lead's approval work as before.
   10:00. Approving the option seen at 09:00 works at 09:00 and is refused at 09:01, 09:59 and 10:00. The second
   option was checked until 14:00: approving a fresh one at 12:00 and 14:00 works, at 15:00 it is not offered.
 - **Script and article** use only these figures and promise no exact deadline.
+- **The click reads the clock** (`e2e/vigia-clock.e2e.ts`): an option worked out at 09:00:50 and clicked at 09:01:01,
+  before the screen is redrawn, is refused and the plan is not changed; the same click at 09:00:59 applies it.
 
 ## Tests
 

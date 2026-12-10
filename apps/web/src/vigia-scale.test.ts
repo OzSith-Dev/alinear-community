@@ -5,48 +5,11 @@
  */
 import { describe, expect, it } from "vitest";
 import { schedule } from "@alinear/scheduling";
-import { addAbsence, addCommitment, addPerson, addProfile, addProject, emptyPlan, setProfile, setRemaining, updateProject, type Plan } from "./model.ts";
-import { fill, type Line } from "./sample.ts";
-import { assess, assessAll, clearAssessMemo, endOfDay, forecast } from "./vigia.ts";
+import { approve, assess, assessAll, clearAssessMemo, forecast } from "./vigia.ts";
+import { bigPlan, SCALE_NOW as NOW } from "./vigia-scale-case.ts";
 import { alertsFor } from "./vigia-alerts.ts";
 import { gainHolds, gains } from "./vigia-gains.ts";
 
-const NOW = "2027-01-12T09:00";
-// The most a plan of this edition holds: 3 projects, 200 rows, 20 people (see the MAX_ constants of the model).
-const PROJECTS = 3, SECTIONS = 6, TASKS = 10, PEOPLE = 20, PROFILES = 5;
-
-/** 3 projects of 6 phases with 10 tasks each (180 tasks, 198 rows), 20 people in 5 profiles shared by all projects, 12 promised dates. */
-export function bigPlan(): Plan {
-  const plan = emptyPlan("Scale", "2027-01-04");
-  const people: string[] = [];
-  for (let i = 0; i < PEOPLE; i++) people.push(addPerson(plan, `Person ${i + 1}`)!);
-  const profiles = Array.from({ length: PROFILES }, (_, i) => addProfile(plan, `Profile ${i + 1}`)!);
-  people.forEach((id, i) => setProfile(plan, id, profiles[i % PROFILES]!));
-  for (let i = 0; i < PEOPLE; i += 5) addAbsence(plan, people[i]!, "2027-01-20", "2027-01-22");
-  for (let p = 0; p < PROJECTS; p++) {
-    const id = p === 0 ? plan.input.projects[0]!.id : addProject(plan, `Project ${p + 1}`, "2027-01-04")!;
-    if (p === 0) updateProject(plan, id, { name: "Project 1" });
-    const lines: Line[] = [];
-    for (let s = 0; s < SECTIONS; s++) {
-      lines.push({ name: `P${p + 1} phase ${s + 1}` });
-      for (let t = 0; t < TASKS; t++) {
-        const n = p * 7 + s * 3 + t;
-        lines.push({ name: `P${p + 1}.${s + 1}.${t + 1}`, hours: 4 + (n % 5) * 4, people: `Person ${(n % PEOPLE) + 1}`, child: true, ...(s === 0 && t < 2 ? { done: 100 } : {}) });
-      }
-    }
-    fill(plan, id, lines);
-  }
-  // Four promised dates per project, on its phases 2 to 5, from this week to four weeks out; the first of each project protected.
-  plan.input.projects.forEach((p, i) => {
-    for (let k = 2; k <= 5; k++) {
-      const phase = plan.input.tasks.find((t) => t.projectId === p.id && t.name === `P${i + 1} phase ${k}`)!;
-      addCommitment(plan, phase.id, endOfDay(plan, ["2027-01-14", "2027-01-19", "2027-01-26", "2027-02-05"][k - 2]!), k === 2);
-    }
-  });
-  return plan;
-}
-
-/** Cold: what Vigía remembered from an earlier call is forgotten first, so each figure is a first run. */
 const time = <T,>(fn: () => T): { ms: number; value: T } => { clearAssessMemo(); const t = performance.now(); const value = fn(); return { ms: Math.round((performance.now() - t) * 10) / 10, value }; };
 
 describe("Vigía on a large plan", () => {
@@ -65,11 +28,15 @@ describe("Vigía on a large plan", () => {
     const screen = time(() => { const assessed = assessAll(plan, NOW); return gains(plan, NOW, assessed); });
     const holds = time(() => gainHolds(plan, NOW));
     const alerts = time(() => alertsFor(plan, NOW));
+    // What runs on the main thread at a click: the option seen is checked again on the plan as it is, then applied.
+    const seen = all.value.flatMap((a) => (a.status === "at_risk" ? a.options.filter((o) => o.kind === "reassign" || o.kind === "share").map((o) => ({ id: a.commitmentId, o })) : []))[0];
+    const click = seen ? time(() => approve(structuredClone(plan), seen.id, seen.o, NOW)) : null;
+    console.log("SCALE click", JSON.stringify(click && { ms: click.ms, result: click.value }));
     console.log("SCALE size", JSON.stringify(size));
     console.log("SCALE ms", JSON.stringify({ engine: engine.ms, forecast: fc.ms, assessAllNoWindows: plain.ms, assessAllWithWindows: all.ms, slowestCommitment: slowest.ms, gains: better.ms, vigiaTab: screen.ms, gainHolds: holds.ms, alertsFor: alerts.ms }));
     console.log("SCALE missing", JSON.stringify(all.value.flatMap((a) => (a.status === "needs_update" ? a.missing.slice(0, 2) : []))).slice(0, 400));
     console.log("SCALE result", JSON.stringify({ status: all.value.map((a) => a.status), windows: windows.map((w) => ({ blocks: w.blocks, atLeast: w.atLeast, failsAt: w.failsAt })), gains: better.value.length, holds: holds.value.map((h) => h.reason) }));
-    expect(size.tasks).toBe(PROJECTS * SECTIONS * TASKS);
+    expect(size.tasks).toBe(180);
     expect(all.ms).toBeLessThan(60_000);
     expect(better.ms).toBeLessThan(60_000);
   }, 180_000);

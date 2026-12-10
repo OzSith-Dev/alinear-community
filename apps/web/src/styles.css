@@ -706,6 +706,8 @@ div.plan-cell { cursor: default; }
 .vg-card.ask .vg-kicker { color: var(--slate); }
 .vg-card header .small svg, .vg-kept svg, .vg-line svg, .vg-deadline svg, .solution strong svg { vertical-align: -2px; }
 .vg-deadline { margin: 0; padding: 8px 12px; border-radius: var(--r-m); background: var(--amber-soft); color: var(--amber); font-weight: 700; }
+.vg-working { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: var(--r-m); background: var(--amber-soft); color: var(--amber); font-size: 13px; font-weight: 600; }
+.vigia.stale .vg-card, .vigia.stale .vg-gains { opacity: .55; transition: opacity .2s; }
 .vg-deadline p { margin: 0; }
 .vg-deadline p + p { margin-top: 4px; font-weight: 500; }
 .vg-deadline .muted { opacity: .8; }
