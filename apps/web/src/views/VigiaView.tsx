@@ -195,7 +195,7 @@ export function VigiaView({ store, vigia, now, t, lang, onGoTo }: { store: PlanS
       {stale && <div className="vg-working" role="status"><Clock size={14} /> {t(shown ? "vgWorkingAgain" : "vgWorking")}</div>}
       {vigia.error && <div className="notice bad" role="alert">{t("vgWorkError")}</div>}
 
-      {shown && results.length === 0 && commitments.length === 0 && (
+      {commitments.length === 0 && (
         <div className="all-good"><ShieldCheck size={22} /><div><strong>{t("vgEmpty")}</strong><p>{t("vgEmptyBody")}</p>
           <button type="button" className="btn edit-only" onClick={() => { if (window.confirm(t("vgCaseConfirm"))) replace(vigiaCase(lang).plan); }}>{t("vgCaseLoad")}</button></div></div>
       )}

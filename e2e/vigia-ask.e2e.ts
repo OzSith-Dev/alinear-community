@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { emptyPlan } from "../apps/web/src/model.ts";
 import { reportSlip, vigiaCase } from "../apps/web/src/vigia-case.ts";
 
 const KEY = "alinear-community-plan-v1";
@@ -76,4 +77,13 @@ test("«¿Puedo prometer esta fecha?»: changing the date blocks Prometer until 
   await anyway.click();
   await expect.poll(async () => (await commitments(page)).length).toBe(before + 1);
   expect((await commitments(page)).at(-1)).toMatchObject({ taskId: ids.delivery, promised: "2027-01-15T16:00" });
+});
+
+test("an empty plan offers the example in Vigía at once: nothing to work out, nothing to wait for", async ({ page }) => {
+  await openPlan(page, emptyPlan("Plan vacío", "2027-01-11"));
+  await page.locator(".top .tabs button", { hasText: "Vigía" }).click();
+  await expect(page.locator(".all-good")).toContainText("Aún no hay fechas prometidas", { timeout: 2_000 });
+  page.once("dialog", (d) => void d.accept());
+  await page.getByRole("button", { name: "Cargar el ejemplo" }).click();
+  await expect(page.locator(".vg-card")).toHaveCount(2, { timeout: 10_000 });
 });
