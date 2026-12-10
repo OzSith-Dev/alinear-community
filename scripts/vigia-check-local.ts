@@ -58,9 +58,9 @@ try {
   const slipped = reportSlip(plan, ids);
   await db.from("plans").update({ doc: slipped }).eq("id", planId);
   const first = await run();
-  const rows = (await mine()).data as Array<{ commitment_id: string; status: string; source: string; seen_at: string | null; owner_id: string; detail: { gapMinutes: number; decideBy: string } }>;
+  const rows = (await mine()).data as Array<{ commitment_id: string; status: string; source: string; seen_at: string | null; owner_id: string; detail: { gapMinutes: number; decideEstimate: string } }>;
   check("the check writes one notice, unread, under the plan's owner", first.body.inserted === 1 && rows.length === 1 && rows[0]!.status === "at_risk" && rows[0]!.source === "schedule" && rows[0]!.seen_at === null && rows[0]!.owner_id === userId, { run: first.body, rows: rows.length });
-  check("the notice carries the 6 h gap and the limit", rows[0]!.detail.gapMinutes === 360 && rows[0]!.detail.decideBy === "2027-01-13T11:00", rows[0]!.detail);
+  check("the notice carries the 6 h gap and the limit", rows[0]!.detail.gapMinutes === 360 && rows[0]!.detail.decideEstimate === "2027-01-13T11:00", rows[0]!.detail);
 
   const again = await run();
   check("the next run repeats nothing", again.body.inserted === 0 && again.body.renewed === 0 && again.body.refreshed === 0 && ((await mine()).data as unknown[]).length === 1, again.body);

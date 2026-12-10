@@ -41,7 +41,12 @@ all the projects of the plan. It never moves your plan on its own. You decide.
   still needs (an estimate, never worked hours subtracted from the plan). Vigía compares, per person, the hours
   needed with the free hours before the date. If they do not fit it says by how many, the first date that would
   work, and the ways out: who could take which task, or who with the same profile could be added to take the hours
-  that are missing, and the last moment that still saves the date. It can also plan the work of whoever is short
+  that are missing. For each way out it shows until when it was checked to work (the whole plan worked out again at
+  every working hour, with only the clock moved, up to 24 hours), the next hour checked where it no longer does and
+  why, and, labelled as an estimate, until when it would work if the rest of the work goes on as planned. Approving
+  checks again and applies nothing that expired or changed. A start typed on a task is a "not before" and is never
+  brought forward; only a wait declared flexible is. Work with hours and nobody on it asks for the missing fact
+  instead of saying "on time". It can also plan the work of whoever is short
   again, one task after another: what waits for them follows, and it shows which promised dates and which project
   ends move, and to when. Apart from the warnings, Vigía suggests how to deliver sooner and compares two
   ways for each project: add a free person with the profile of a task, or start earlier, with the same team, work

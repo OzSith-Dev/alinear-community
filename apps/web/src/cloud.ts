@@ -9,7 +9,7 @@ import type { Key } from "./i18n.ts";
 import { sanitizeDraft, type Draft } from "./draft.ts";
 import { describeSave, readChanges, readSnapshot, type HistoryEvent } from "./history.ts";
 import { isPlan, type Plan } from "./model.ts";
-import { alertsFor, diffAlerts, type AlertDetail, type AlertStatus } from "./vigia-alerts.ts";
+import { diffAlerts, type AlertDetail, type AlertDraft, type AlertStatus } from "./vigia-alerts.ts";
 
 const url: string = import.meta.env.AMPLIFY_BACKEND_URL ?? "";
 const key: string = import.meta.env.AMPLIFY_BACKEND_PUBLISHABLE_KEY ?? "";
@@ -304,12 +304,12 @@ export async function listAlerts(): Promise<Alert[] | null> {
 }
 
 /** Brings the inbox of a plan in step with the plan just saved. Best effort: the scheduled check does the same. */
-export async function syncAlerts(planId: string, plan: Plan, now: string): Promise<boolean> {
+export async function syncAlerts(planId: string, fresh: AlertDraft[]): Promise<boolean> {
   const { data, error } = await backend().from("vigia_alerts").select("commitment_id, status, fingerprint, detail").eq("plan_id", planId);
   if (error) return false;
   const stored = (data as Array<{ commitment_id: string; status: string; fingerprint: string; detail: unknown }>).map((r) => ({ commitmentId: r.commitment_id, status: r.status, fingerprint: r.fingerprint, detail: r.detail }));
-  if (!stored.length && !plan.commitments?.length) return true;
-  const c = diffAlerts(stored, alertsFor(plan, now));
+  if (!stored.length && !fresh.length) return true;
+  const c = diffAlerts(stored, fresh);
   let ok = true;
   const stamp = new Date().toISOString();
   const at = () => backend().from("vigia_alerts");

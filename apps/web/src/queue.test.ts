@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addPerson, addProfile, compute, emptyPlan, linkSource, moveTask, predecessorsText, resequence, rowsOf, setPeople, setPredecessors, setProfile, setQueue, type Plan } from "./model.ts";
+import { addPerson, addProfile, compute, emptyPlan, linkSource, moveTask, predecessorsText, removeTask, resequence, rowsOf, setPeople, setPredecessors, setProfile, setQueue, type Plan } from "./model.ts";
 import { fill } from "./sample.ts";
 import { approveOption, assess } from "./vigia.ts";
 import { applyGain, gains } from "./vigia-gains.ts";
@@ -118,7 +118,8 @@ describe("one task after another, person by person", () => {
 
   it("Q-06 Vigía suggests working in parallel when it ends the project sooner, and applying it is checked again", () => {
     const { plan, p, design, build, ana, beto } = team();
-    setPeople(plan, plan.input.tasks.find((t) => t.name === "Tests")!.id, "");
+    // The tests are taken out: with hours and nobody on them, the end of the project would be a guess (see VA-V4).
+    removeTask(plan, plan.input.tasks.find((t) => t.name === "Tests")!.id);
     expect(finish(plan, build)).toBe("2027-01-14T18:00");
     const side = gains(plan, NOW).find((g) => g.kind === "parallel" && g.taskId === build)!;
     expect(side).toMatchObject({ projectId: p, fromId: ana, toId: beto, from: "2027-01-14T18:00", to: "2027-01-12T18:00", addedMinutes: 16 * 60, start: { from: "2027-01-13T09:00", to: "2027-01-11T09:00" } });

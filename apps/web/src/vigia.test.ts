@@ -3,6 +3,7 @@ import { addAbsence, addCommitment, addTimeEntry, removeCommitment, removeTask, 
 import { applyGain, gains, workingMinutes } from "./vigia-gains.ts";
 import { approveOption, endOfDay, applyOption, assess, assessAll, canPromise, forecast, protectedIntact, remainingOf, type Assessment, type Option } from "./vigia.ts";
 import { CASE, reportSlip, vigiaCase } from "./vigia-case.ts";
+import { GAINS_CASE, gainsCase } from "./vigia-gains-case.ts";
 
 type Open = Extract<Assessment, { status: "on_track" | "at_risk" }>;
 type Reassign = Extract<Option, { kind: "reassign" }>;
@@ -51,13 +52,13 @@ describe("Vigía: two projects, one team", () => {
     const { plan, ids } = vigiaCase();
     const a = open(assess(reportSlip(plan, ids), commitment(plan, ids.commitmentA), CASE.now));
     const [tests, payments] = a.options.filter((o): o is Reassign => o.kind === "reassign");
-    expect(tests!.decideBy).toBe("2027-01-13T11:00");      // 6 h back from Wednesday 18:00, lunch skipped
-    expect(payments!.decideBy).toBe("2027-01-12T16:00");   // 10 h back from the same point
+    expect(tests!.decideByOnPlan).toBe("2027-01-13T11:00");      // 6 h back from Wednesday 18:00, lunch skipped
+    expect(payments!.decideByOnPlan).toBe("2027-01-12T16:00");   // 10 h back from the same point
     // Without the absence the same option can wait until Friday at 09:00 (6 h of the short Friday): nothing is a fixed rule.
     const noAbsence = structuredClone(reportSlip(plan, ids));
     noAbsence.input.absences = [];
     const b = open(assess(noAbsence, commitment(plan, ids.commitmentA), CASE.now));
-    expect(b.options.find((o): o is Reassign => o.kind === "reassign")!.decideBy).toBe("2027-01-15T09:00");
+    expect(b.options.find((o): o is Reassign => o.kind === "reassign")!.decideByOnPlan).toBe("2027-01-15T09:00");
   });
 
   /** Wednesday: Ana kept working on the migration, as planned; the delivery did not move. */
@@ -96,7 +97,7 @@ describe("Vigía: two projects, one team", () => {
     expect(a.gapMinutes).toBe(8 * H);
     expect(a.canKeepPromise).toBe(true);
     // Beto has Wednesday only: all of the acceptance tests (6 h) and 2 h of the payments.
-    expect(a.options[0]).toMatchObject({ kind: "share", fromId: ids.ana, toId: ids.beto, minutes: 8 * H, keepsPromise: true, decideBy: now,
+    expect(a.options[0]).toMatchObject({ kind: "share", fromId: ids.ana, toId: ids.beto, minutes: 8 * H, keepsPromise: true, decideByOnPlan: now,
       parts: [{ taskId: ids.acceptance, minutes: 6 * H, all: true }, { taskId: ids.payments, minutes: 2 * H, all: false }] });
     const frozen = JSON.stringify(plan);
     const trial = applyOption(plan, ids.commitmentA, a.options[0]!);
@@ -162,11 +163,11 @@ describe("Vigía: two projects, one team", () => {
   });
 
   it("VG-19 a free person with the profile of a task is suggested for it, with the date the project would end on", () => {
-    const { plan, ids } = vigiaCase();
+    const { plan, ids } = gainsCase();
     const frozen = JSON.stringify(plan);
-    const found = gains(plan, CASE.now).filter((x) => x.kind === "add");
+    const found = gains(plan, GAINS_CASE.now).filter((x) => x.kind === "add");
     expect(JSON.stringify(plan)).toBe(frozen);
-    const g = found.find((x) => x.taskId === ids.acceptance)!;
+    const g = found.find((x) => x.taskId === ids.build)!;
     expect(g).toMatchObject({ resourceId: ids.beto });
     expect(g.to < g.from).toBe(true);
     // Tuesday 16:00 to Wednesday 11:00 is four hours of work, not nineteen.
@@ -175,14 +176,14 @@ describe("Vigía: two projects, one team", () => {
     expect(found.some((x) => x.resourceId === ids.carla)).toBe(false);
     // Nobody is suggested for a task they are already on, and no promised date is put at risk by a suggestion.
     expect(found.every((x) => !plan.input.assignments.some((a) => a.taskId === x.taskId && a.resourceId === x.resourceId))).toBe(true);
-    const ends = (p: Plan) => { const r = forecast(p, CASE.now); return p.input.tasks.filter((t) => t.projectId === g.projectId).map((t) => r.result.tasks[t.id]?.finish ?? "").sort().at(-1); };
+    const ends = (p: Plan) => { const r = forecast(p, GAINS_CASE.now); return p.input.tasks.filter((t) => t.projectId === g.projectId).map((t) => r.result.tasks[t.id]?.finish ?? "").sort().at(-1); };
     expect(ends(plan)).toBe(g.from);
-    expect(applyGain(plan, g, CASE.now)).toBe(true);
+    expect(applyGain(plan, g, GAINS_CASE.now)).toBe(true);
     expect(ends(plan)).toBe(g.to);
-    expect(plan.input.assignments.filter((a) => a.taskId === ids.acceptance).map((a) => a.resourceId).sort()).toEqual([ids.ana, ids.beto].sort());
-    expect(assessAll(plan, CASE.now).every((x) => x.status !== "at_risk")).toBe(true);
+    expect(plan.input.assignments.filter((a) => a.taskId === ids.build).map((a) => a.resourceId).sort()).toEqual([ids.ana, ids.beto].sort());
+    expect(assessAll(plan, GAINS_CASE.now).every((x) => x.status !== "at_risk")).toBe(true);
     // Applied once: the same suggestion no longer stands.
-    expect(applyGain(plan, g, CASE.now)).toBe(false);
+    expect(applyGain(plan, g, GAINS_CASE.now)).toBe(false);
   });
 
   it("VG-20 without profiles, or when the person is busy those days, nothing is suggested", () => {
@@ -233,7 +234,7 @@ describe("Vigía: two projects, one team", () => {
     const next = structuredClone(plan);
     expect(addTimeEntry(next, { date: "2027-01-12", taskId: ids.payments, resourceId: ids.ana, minutes: 3 * H })).toBeNull();
     expect(remainingOf(next, next.input.tasks.find((t) => t.id === ids.payments)!)).toBeNull();
-    expect(assess(next, commitment(next, ids.commitmentA), "2027-01-12T14:00")).toEqual({ status: "needs_update", commitmentId: ids.commitmentA, taskIds: [ids.payments] });
+    expect(assess(next, commitment(next, ids.commitmentA), "2027-01-12T14:00")).toEqual({ status: "needs_update", commitmentId: ids.commitmentA, taskIds: [ids.payments], missing: [{ taskId: ids.payments, kind: "estimate", resourceIds: [ids.ana], since: "2027-01-12" }] });
     // Logged hours alone never become "hours left".
     const noEstimate = structuredClone(plan);
     delete noEstimate.remaining;

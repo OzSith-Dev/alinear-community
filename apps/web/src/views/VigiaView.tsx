@@ -1,20 +1,24 @@
 import { useEffect, useMemo, useState } from "react";
 import { ArrowRight, CalendarCheck, CalendarClock, GitFork, ListRestart, Rocket, CircleCheck, CircleHelp, Clock, Lock, ShieldCheck, Telescope, Trash2, TriangleAlert, UserRoundCog, UserRoundPlus } from "lucide-react";
 import { type Lang, type T } from "../i18n.ts";
-import { addCommitment, hoursText, parseHours, removeCommitment, rowsOf, setRemaining, type Commitment, type Plan } from "../model.ts";
+import { addCommitment, hoursText, markStart, parseHours, removeCommitment, rowsOf, setRemaining, type Commitment, type Plan, type StartKind } from "../model.ts";
 import type { PlanStore } from "../store.ts";
 import { todayLocal } from "../timeline.ts";
-import { approveOption, assess, canPromise, endOfDay, scopeLeaves, type Assessment, type Option } from "../vigia.ts";
+import { approve as approveOn, endOfDay, scopeLeaves, type Assessment, type Missing, type Option } from "../vigia.ts";
 import { vigiaCase } from "../vigia-case.ts";
-import { applyGain, gains, workingMinutes, type Gain } from "../vigia-gains.ts";
+import { applyGain, workingMinutes, type Gain } from "../vigia-gains.ts";
+import { useVigiaJob, type VigiaState } from "../vigia-client.ts";
+import type { VigiaAsk, VigiaScreen } from "../vigia-work.ts";
 import { Cell } from "./PlanView.tsx";
 
-/** The clock of the workspace as a local date-time; a demonstration plan carries its own. */
-function useNow(plan: Plan): string {
-  const read = () => { const d = new Date(); return `${todayLocal()}T${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
-  const [real, setReal] = useState(read);
-  useEffect(() => { const h = window.setInterval(() => setReal(read()), 60_000); return () => window.clearInterval(h); }, []);
-  return plan.demoNow ?? real;
+/**
+ * The clock at this very moment, read when the lead acts (not when the screen was drawn): the real time to the
+ * minute, or the clock of a demonstration plan, which is the only one that is ever simulated.
+ */
+export function clockNow(plan: Plan): string {
+  if (plan.demoNow) return plan.demoNow;
+  const d = new Date();
+  return `${todayLocal()}T${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
 
 /** "mié 13 ene, 11:00": a local date-time of the plan, with no time zone shift. */
@@ -24,25 +28,34 @@ export function whenText(lang: Lang, dt: string): string {
   return `${day}, ${dt.slice(11, 16)}`;
 }
 
-/** Working-clock hours between two local date-times, for "you have N hours to decide". */
-const hoursBetween = (a: string, b: string): number => Math.round((Date.parse(`${b}:00Z`) - Date.parse(`${a}:00Z`)) / 3_600_000);
+/** "mié 13 ene": a local date of the plan, without the hour. */
+const dayText = (lang: Lang, date: string): string => whenText(lang, `${date}T00:00`).replace(/, \d\d:\d\d$/, "");
 
 type Open = Extract<Assessment, { status: "on_track" | "at_risk" }>;
 
-export function VigiaView({ store, t, lang, onGoTo }: { store: PlanStore; t: T; lang: Lang; onGoTo: (projectId: string, taskId: string) => void }) {
+export function VigiaView({ store, vigia, now, t, lang, onGoTo }: { store: PlanStore; vigia: VigiaState<VigiaScreen>; now: string; t: T; lang: Lang; onGoTo: (projectId: string, taskId: string) => void }) {
   const { plan, apply, replace } = store;
-  const now = useNow(plan);
   const today = now.slice(0, 10);
   const person = useMemo(() => new Map(plan.input.resources.map((r) => [r.id, r.name] as const)), [plan]);
   const task = useMemo(() => new Map(plan.input.tasks.map((x) => [x.id, x] as const)), [plan]);
+  // What is shown is the last answer worked out. While a newer one is on its way the old one stays on screen, marked,
+  // and nothing in it can be applied: buttons are off, and approving checks the plan as it is at the click anyway.
+  const shown = vigia.answer;
+  const stale = vigia.pending;
   const commitments = plan.commitments ?? [];
-  const results = useMemo(() => commitments.map((c) => ({ c, a: assess(plan, c, now) })), [plan, now]);  // eslint-disable-line react-hooks/exhaustive-deps
+  const results = useMemo(() => {
+    if (!shown) return [];
+    const was = shown.forPlan.commitments ?? [];
+    return was.map((c, i) => ({ c, a: shown.result.assessments[i]! }));
+  }, [shown]);
   const [notice, setNotice] = useState<string | null>(null);
   const project = useMemo(() => new Map(plan.input.projects.map((p) => [p.id, p.name] as const)), [plan]);
-  const better = useMemo(() => gains(plan, now), [plan, now]);
+  const better = shown?.result.gains ?? [];
+  const held = shown?.result.holds ?? [];
+  const starts = shown?.result.starts ?? [];
   const addGain = (g: Gain) => {
     let ok = false;
-    apply((d) => { ok = applyGain(d, g, now); if (!ok) return false; });
+    apply((d) => { ok = applyGain(d, g, clockNow(d)); if (!ok) return false; });
     setNotice(ok ? t(g.kind === "add" ? "vgGainApplied" : g.kind === "parallel" ? "vgGainHanded" : "vgGainMoved") : t("vgChanged"));
   };
   /** "3 h" within a day, "2 days" beyond: how much sooner a project would end. */
@@ -58,12 +71,18 @@ export function VigiaView({ store, t, lang, onGoTo }: { store: PlanStore; t: T; 
   const [askDate, setAskDate] = useState("");
   const [askProtected, setAskProtected] = useState(false);
   const askId = targets.some((x) => x.id === askTask) ? askTask : "";
-  const asked = useMemo(() => (askId && /^\d{4}-\d{2}-\d{2}$/.test(askDate) ? canPromise(plan, askId, endOfDay(plan, askDate), now) : null), [plan, askId, askDate, now]);
+  const askReady = !!askId && /^\d{4}-\d{2}-\d{2}$/.test(askDate);
+  const askJob = useVigiaJob<VigiaAsk>(askReady ? { kind: "ask", plan, taskId: askId, promised: endOfDay(plan, askDate), now } : null, [plan, askId, askDate, now], 50);
+  // An answer only counts for the plan version, clock, task and date it was worked out for: anything else waits.
+  const askAnswer = askReady ? askJob.current : null;
+  const asked = askAnswer ? askAnswer.result.assessment : null;
 
   const approve = (c: Commitment, option: Option) => {
-    let ok = false;
-    apply((d) => { ok = approveOption(d, c.id, option, now); if (!ok) return false; });
-    setNotice(ok ? t("vgApplied") : t("vgChanged"));
+    const done = { how: "gone" as ReturnType<typeof approveOn> };
+    // The clock is read now, at the click, and the option is checked against the plan as it is now: an option seen a
+    // minute ago may have expired since, even if the screen has not been redrawn yet.
+    apply((d) => { done.how = approveOn(d, c.id, option, clockNow(d)); if (done.how !== "applied") return false; });
+    setNotice(t(done.how === "applied" ? "vgApplied" : done.how === "changed" ? "vgReview" : "vgChanged"));
   };
 
   const optionText = (o: Option): string => (o.kind === "share"
@@ -113,12 +132,47 @@ export function VigiaView({ store, t, lang, onGoTo }: { store: PlanStore; t: T; 
     );
   };
 
+  const names = (ids: string[]): string => ids.map((id) => person.get(id) ?? "?").join(", ");
+  const missingText = (m: Missing): string => {
+    const name = task.get(m.taskId)?.name || "—";
+    const what = m.kind === "owner" ? t("vgMissOwner", { task: name }) : t(m.kind === "estimate" ? "vgMissEstimate" : "vgMissUnplaced", { task: name, people: names(m.resourceIds) || "—" });
+    return m.since ? `${what} ${t("vgMissSince", { date: dayText(lang, m.since) })}` : what;
+  };
+  /** The window of an option: what was checked, where it stops and why, and the estimate named as one. */
+  const windowLines = (o: Extract<Option, { kind: "reassign" | "share" }>) => {
+    const w = o.window;
+    if (!w) return null;
+    const why = w.closedBy === "no_progress" ? t("vgWhyNoProgress", { from: person.get(o.fromId) ?? "?" }) : w.closedBy === "taker_time" ? t("vgWhyTaker", { to: person.get(o.toId) ?? "?" }) : w.closedBy === "links" ? t("vgWhyLinks") : t("vgWhyOther");
+    return (
+      <div className="vg-deadline" data-window={w.failsAt ? "closes" : w.atLeast ? "at-least" : "to-the-end"} data-verified-until={w.verifiedUntil} data-fails-at={w.failsAt ?? ""}>
+        <p><Clock size={15} /> <strong>{w.verifiedUntil === now ? t("vgWinNow", { at: now.slice(11, 16) }) : t("vgWinUntil", { until: whenText(lang, w.verifiedUntil) })}</strong>{" "}
+          {w.failsAt ? t("vgWinFails", { fails: whenText(lang, w.failsAt), why }) : w.atLeast ? t("vgWinAtLeast", { n: w.blocks }) : t("vgWinEnd")}</p>
+        {o.decideByOnPlan > w.verifiedUntil && <p className="small">{t("vgWinEstimate", { date: whenText(lang, o.decideByOnPlan) })}</p>}
+        <p className="small muted">{t("vgWinHow")}</p>
+      </div>
+    );
+  };
+  /** The three dates of a delivery, each named for what it is. */
+  const threeDates = (a: Open) => (
+    <dl className="vg-three small">
+      <div><dt>{t("vgThreePromised")}</dt><dd>{whenText(lang, a.promised)}</dd></div>
+      <div><dt>{t("vgThreeLinks")}</dt><dd>{a.linkedFinish ? whenText(lang, a.linkedFinish) : "—"}</dd></div>
+      <div className={a.firstViable && a.firstViable > a.promised ? "bad" : ""}><dt>{t("vgThreeFeasible")}</dt><dd>{a.firstViable ? whenText(lang, a.firstViable) : t("vgThreeNone")}</dd></div>
+    </dl>
+  );
+
   const verdict = (a: Assessment, promised: string) => {
     if (a.status === "done") return <p className="vg-line ok"><CircleCheck size={15} /> {t("vgDone")}</p>;
-    if (a.status === "needs_update") return <p className="vg-line warn"><CircleHelp size={15} /> {t("vgNeedsUpdate")}: {a.taskIds.map((id) => task.get(id)?.name ?? "—").join(", ")}</p>;
+    if (a.status === "needs_update") return (
+      <div className="vg-line warn vg-missing" data-missing={a.missing.map((m) => m.kind).join(",")}>
+        <p><CircleHelp size={15} /> {t("vgNeedsUpdate")}:</p>
+        <ul>{a.missing.map((m) => <li key={m.taskId}>{missingText(m)}</li>)}</ul>
+      </div>
+    );
     return (
       <>
         {evidence(a)}
+        {threeDates(a)}
         {a.status === "on_track"
           ? <p className="vg-line ok"><CircleCheck size={15} /> {t("vgOnTrack", { date: whenText(lang, promised) })}</p>
           : <p className="vg-line bad"><TriangleAlert size={15} /> {a.gapMinutes > 0 ? t("vgGap", { hours: hoursText(a.gapMinutes), date: whenText(lang, promised) }) : t("vgLinkedLate", { date: whenText(lang, a.linkedFinish ?? promised) })}</p>}
@@ -127,7 +181,7 @@ export function VigiaView({ store, t, lang, onGoTo }: { store: PlanStore; t: T; 
   };
 
   return (
-    <div className="page narrow vigia">
+    <div className={`page narrow vigia${stale ? " stale" : ""}`} data-vigia={stale ? "working" : "ready"} aria-busy={stale}>
       <h2><Telescope size={20} /> {t("vgTitle")}</h2>
       <p className="lead">{t("vgLead")}</p>
       {plan.demoNow && (
@@ -138,8 +192,10 @@ export function VigiaView({ store, t, lang, onGoTo }: { store: PlanStore; t: T; 
         </div>
       )}
       {notice && <div className="notice" role="status">{notice}</div>}
+      {stale && <div className="vg-working" role="status"><Clock size={14} /> {t(shown ? "vgWorkingAgain" : "vgWorking")}</div>}
+      {vigia.error && <div className="notice bad" role="alert">{t("vgWorkError")}</div>}
 
-      {results.length === 0 && (
+      {commitments.length === 0 && (
         <div className="all-good"><ShieldCheck size={22} /><div><strong>{t("vgEmpty")}</strong><p>{t("vgEmptyBody")}</p>
           <button type="button" className="btn edit-only" onClick={() => { if (window.confirm(t("vgCaseConfirm"))) replace(vigiaCase(lang).plan); }}>{t("vgCaseLoad")}</button></div></div>
       )}
@@ -159,9 +215,7 @@ export function VigiaView({ store, t, lang, onGoTo }: { store: PlanStore; t: T; 
               </div>
               <button type="button" className="icon-btn danger" title={t("vgRemove")} aria-label={t("vgRemove")} onClick={() => apply((d) => removeCommitment(d, c.id))}><Trash2 size={15} /></button>
             </header>
-            {tone === "risk" && first && (
-              <p className="vg-deadline"><Clock size={15} /> {t("vgDecideBy", { date: whenText(lang, first.decideBy), hours: Math.max(0, hoursBetween(now, first.decideBy)) })}</p>
-            )}
+            {tone === "risk" && first && windowLines(first)}
             {verdict(a, c.promised)}
             {a.status === "at_risk" && (
               <div className="vg-options">
@@ -189,7 +243,7 @@ export function VigiaView({ store, t, lang, onGoTo }: { store: PlanStore; t: T; 
                       )}
                       {i === 0 && o.keepsPromise && <span className="pill ok">{t("vgRecommended")}</span>}
                     </div>
-                    <button type="button" className={`btn edit-only${i === 0 && o.keepsPromise ? " primary" : ""}`} onClick={() => approve(c, o)}>{t("vgApprove")}</button>
+                    <button type="button" className={`btn edit-only${i === 0 && o.keepsPromise ? " primary" : ""}`} disabled={stale} onClick={() => approve(c, o)}>{t("vgApprove")}</button>
                   </div>
                 ))}
                 {a.protectedIds.length > 0 && (
@@ -202,11 +256,22 @@ export function VigiaView({ store, t, lang, onGoTo }: { store: PlanStore; t: T; 
         );
       })}
 
-      {plan.input.tasks.length > 0 && (
+      {shown && plan.input.tasks.length > 0 && (
         <section className="panel vg-gains">
           <div className="panel-head"><h3><Rocket size={16} /> {t("vgGainsTitle")}</h3></div>
           <p className="small">{t("vgGainsLead")}</p>
-          {better.length === 0 && <p className="small vg-none">{t("vgGainsEmpty")}</p>}
+          {held.length > 0 && (
+            <ul className="vg-holds small">
+              {held.map((h) => (
+                <li key={h.projectId} data-hold={h.reason}><CircleHelp size={13} /> {h.reason === "at_risk"
+                  ? t("vgHoldRisk", { project: project.get(h.projectId) ?? "—" })
+                  : h.reason === "needs_update"
+                  ? t("vgHoldData", { project: project.get(h.projectId) ?? "—", tasks: h.missing.map((m) => `«${task.get(m.taskId)?.name || "—"}»`).join(", ") })
+                  : t("vgHoldOver", { project: project.get(h.projectId) ?? "—", what: h.overloads.slice(0, 4).map((o) => t("vgHoldOverDay", { person: person.get(o.resourceId) ?? "?", hours: hoursText(o.minutes), date: dayText(lang, o.date) })).join("; ") || names(h.resourceIds) })}</li>
+              ))}
+            </ul>
+          )}
+          {better.length === 0 && held.length === 0 && <p className="small vg-none">{t("vgGainsEmpty")}</p>}
           {plan.input.projects.filter((p) => better.some((g) => g.projectId === p.id)).map((p) => {
             const mine = better.filter((g) => g.projectId === p.id);
             return (
@@ -238,12 +303,36 @@ export function VigiaView({ store, t, lang, onGoTo }: { store: PlanStore; t: T; 
                       </ul>
                       {g.recommended && <span className="pill ok">{t("vgRecommended")}: {t(g.recommended === "sooner" ? "vgWhySooner" : g.recommended === "capacity" ? "vgWhyCapacity" : "vgWhyChanges")}</span>}
                     </div>
-                    <button type="button" className={`btn edit-only${g.recommended ? " primary" : ""}`} onClick={() => addGain(g)}>{t(g.kind === "add" ? "vgGainAdd" : g.kind === "parallel" ? "vgGainHand" : "vgGainBring")}</button>
+                    <button type="button" className={`btn edit-only${g.recommended ? " primary" : ""}`} disabled={stale} onClick={() => addGain(g)}>{t(g.kind === "add" ? "vgGainAdd" : g.kind === "parallel" ? "vgGainHand" : "vgGainBring")}</button>
                   </div>
                 ))}
               </div>
             );
           })}
+          {starts.length > 0 && (
+            <div className="vg-starts" data-starts={starts.length}>
+              <h4><CalendarClock size={14} /> {t("vgStartsTitle")}</h4>
+              <p className="small">{t("vgStartsLead")}</p>
+              <table className="plans compact">
+                <tbody>
+                  {starts.map((x) => (
+                    <tr key={x.taskId} data-start={x.kind}>
+                      <td><button type="button" className="link" onClick={() => onGoTo(x.projectId, x.taskId)}>{task.get(x.taskId)?.name || "—"}</button><span className="small muted"> · {project.get(x.projectId) ?? "—"}</span></td>
+                      <td className="small">{whenText(lang, x.start)}</td>
+                      <td>
+                        <select className="cell boxed edit-only" aria-label={`${t("vgStartsTitle")}: ${task.get(x.taskId)?.name ?? ""}`} value={x.kind}
+                          onChange={(e) => { const v = e.target.value; if (v === "must" || v === "flexible") apply((d) => { if (!markStart(d, x.taskId, v as StartKind)) return false; }); }}>
+                          {x.kind === "unknown" && <option value="unknown">{t("vgStartUnknown")}</option>}
+                          <option value="must">{t("vgStartMust")}</option>
+                          <option value="flexible">{t("vgStartFlexible")}</option>
+                        </select>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </section>
       )}
 
@@ -260,12 +349,21 @@ export function VigiaView({ store, t, lang, onGoTo }: { store: PlanStore; t: T; 
           <input type="date" className="cell boxed" aria-label={t("vgAskDate")} value={askDate} min={today} onChange={(e) => setAskDate(e.target.value)} />
           <label className="check"><input type="checkbox" checked={askProtected} onChange={(e) => setAskProtected(e.target.checked)} /> {t("vgProtectedLabel")}</label>
         </div>
-        {asked && (
-          <div className={`vg-answer ${asked.status}`}>
-            {verdict(asked, endOfDay(plan, askDate))}
+        {askReady && !asked && (
+          <div className="vg-answer working" data-ask="working" aria-busy="true">
+            <p className="vg-line small"><Clock size={14} /> {askJob.error ? t("vgWorkError") : t("vgAskWorking")}</p>
+            <button type="button" className="btn" disabled>{t("vgPromise")}</button>
+          </div>
+        )}
+        {asked && askAnswer && askAnswer.forJob.kind === "ask" && (
+          <div className={`vg-answer ${asked.status}`} data-ask="ready">
+            {verdict(asked, askAnswer.forJob.promised)}
             {asked.status === "at_risk" && asked.firstViable && <p className="small"><ArrowRight size={12} /> {t("vgFirstViable", { date: whenText(lang, asked.firstViable) })}</p>}
             <button type="button" className={`btn${asked.status === "on_track" ? " primary" : ""}`} onClick={() => {
-              apply((d) => { if (!addCommitment(d, askId, endOfDay(d, askDate), askProtected)) return false; });
+              // What is promised is exactly what was answered: that task, that date.
+              const q = askAnswer.forJob;
+              if (q.kind !== "ask") return;
+              apply((d) => { if (!addCommitment(d, q.taskId, q.promised, askProtected)) return false; });
               setAskTask(""); setAskDate(""); setAskProtected(false);
             }}>{asked.status === "on_track" ? t("vgPromise") : t("vgPromiseAnyway")}</button>
           </div>

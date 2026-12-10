@@ -97,6 +97,12 @@ export interface Plan {
   queue?: { auto: string[]; manual: string[] };
   /** Tasks whose hours were split among their people on purpose (a way out of Vigía): they are not shared again by who is there. */
   keptSplit?: string[];
+  /**
+   * What a start kept on a task means, by task id. "must": not before that date, whatever happens (an access, an
+   * approval, a supplier). "flexible": a wait somebody chose, which may be lifted to end sooner. A kept start with
+   * no entry here has no known origin and is treated as a must until somebody says otherwise.
+   */
+  startKinds?: Record<string, StartKind>;
   /** A fixed "now" (local date-time) for a demonstration plan; absent in real plans, which use the clock. */
   demoNow?: string;
   /** Counter for new ids. */
@@ -112,6 +118,8 @@ export interface Commitment {
   /** A protected commitment is never moved by an option proposed for another one. */
   protected: boolean;
 }
+
+export type StartKind = "must" | "flexible";
 
 export interface RemainingEstimate { minutes: number; asOf: string }
 
@@ -714,11 +722,34 @@ export function setDuration(plan: Plan, taskId: string, text: string, start?: st
   return true;
 }
 
-/** A start typed by hand: the task goes no earlier than it. Null takes the date off and leaves the task to its links. */
-export function setStart(plan: Plan, taskId: string, start: string | null): boolean {
+/**
+ * A start typed by hand: the task goes no earlier than it. Null takes the date off and leaves the task to its links.
+ * A typed start is a must unless it is said to be a wait that can be lifted; a start typed again keeps what it was.
+ */
+export function setStart(plan: Plan, taskId: string, start: string | null, kind?: StartKind): boolean {
   const t = find(plan, taskId);
   if (!t || t.kind === "summary") return false;
-  if (start === null) delete t.startNoEarlierThan; else t.startNoEarlierThan = start;
+  if (start === null) { delete t.startNoEarlierThan; markStart(plan, taskId, null); return true; }
+  t.startNoEarlierThan = start;
+  markStart(plan, taskId, kind ?? plan.startKinds?.[taskId] ?? "must");
+  return true;
+}
+
+/** What the start kept on a task means: "must", "flexible", or "unknown" when nobody ever said (kept as a must). */
+export function startKind(plan: Plan, taskId: string): StartKind | "unknown" | null {
+  const t = find(plan, taskId);
+  if (!t?.startNoEarlierThan) return null;
+  return plan.startKinds?.[taskId] ?? "unknown";
+}
+
+/** Says what the start kept on a task means; null forgets it. False when the task keeps no start. */
+export function markStart(plan: Plan, taskId: string, kind: StartKind | null): boolean {
+  const t = find(plan, taskId);
+  if (kind === null || !t?.startNoEarlierThan) {
+    if (plan.startKinds) { delete plan.startKinds[taskId]; if (!Object.keys(plan.startKinds).length) delete plan.startKinds; }
+    return kind === null;
+  }
+  plan.startKinds = { ...(plan.startKinds ?? {}), [taskId]: kind };
   return true;
 }
 
