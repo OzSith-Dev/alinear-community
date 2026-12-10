@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { addTimeEntry, type Plan } from "./model.ts";
-import { applyOption, assess, assessAll, canPromise, forecast, protectedIntact, remainingOf, type Assessment, type Option } from "./vigia.ts";
+import { addAbsence, addCommitment, addTimeEntry, removeTask, setRemaining, type Plan } from "./model.ts";
+import { approveOption, endOfDay, applyOption, assess, assessAll, canPromise, forecast, protectedIntact, remainingOf, type Assessment, type Option } from "./vigia.ts";
 import { CASE, reportSlip, vigiaCase } from "./vigia-case.ts";
 
 type Open = Extract<Assessment, { status: "on_track" | "at_risk" }>;
@@ -149,5 +149,38 @@ describe("Vigía: two projects, one team", () => {
     const done = structuredClone(slipped);
     done.remaining = { [ids.payments]: { minutes: 0, asOf: "2027-01-14" }, [ids.acceptance]: { minutes: 0, asOf: "2027-01-14" } };
     expect(assess(done, commitment(done, ids.commitmentA), "2027-01-14T17:00")).toEqual({ status: "done", commitmentId: ids.commitmentA });
+  });
+
+  it("VG-13 approving checks the plan again: an option worked out before someone else's change is not applied", () => {
+    const { plan, ids } = vigiaCase();
+    const slipped = reportSlip(plan, ids);
+    const a = open(assess(slipped, commitment(slipped, ids.commitmentA), CASE.now));
+    const option = a.options[0]!;
+    // Meanwhile, in another tab, Beto's holiday now covers the whole week.
+    const theirs = structuredClone(slipped);
+    addAbsence(theirs, ids.beto, "2027-01-12", "2027-01-13");
+    const frozen = JSON.stringify(theirs);
+    expect(approveOption(theirs, ids.commitmentA, option, CASE.now)).toBe(false);
+    expect(JSON.stringify(theirs)).toBe(frozen);
+    // On the plan it was worked out for, it goes through and the gap closes.
+    const mine = structuredClone(slipped);
+    expect(approveOption(mine, ids.commitmentA, option, CASE.now)).toBe(true);
+    expect(open(assess(mine, commitment(mine, ids.commitmentA), CASE.now)).gapMinutes).toBe(0);
+    expect(mine.input.assignments.find((x) => x.taskId === ids.acceptance)!.resourceId).toBe(ids.beto);
+  });
+
+  it("VG-14 commitments and estimates are kept with the plan and go away with their task", () => {
+    const { plan, ids } = vigiaCase();
+    const next = structuredClone(plan);
+    expect(endOfDay(next, "2027-01-15")).toBe("2027-01-15T16:00");   // short Friday
+    expect(endOfDay(next, "2027-01-14")).toBe("2027-01-14T18:00");
+    const id = addCommitment(next, ids.acceptance, endOfDay(next, "2027-01-14"), false)!;
+    expect(next.commitments!.find((c) => c.id === id)).toMatchObject({ taskId: ids.acceptance, promised: "2027-01-14T18:00", protected: false });
+    expect(addCommitment(next, "nope", "2027-01-14T18:00", false)).toBeNull();
+    expect(setRemaining(next, ids.acceptance, 3 * H, "2027-01-12")).toBe(true);
+    expect(setRemaining(next, ids.delivery, 60, "2027-01-12")).toBe(false);   // a section has no hours of its own
+    removeTask(next, ids.acceptance);
+    expect(next.commitments!.some((c) => c.id === id)).toBe(false);
+    expect(next.remaining![ids.acceptance]).toBeUndefined();
   });
 });

@@ -173,3 +173,35 @@ test("the plan is renamed with the pencil in the top bar and the history tells w
   await expect(page.locator(".history")).toContainText("Hours");
   await expect(page.locator(".history")).toContainText("33 h");
 });
+
+test("Vigía warns while there is still a way out, and approving it leaves the protected commitment alone", async ({ page }) => {
+  await openSample(page);
+  await page.getByRole("button", { name: "Vigía" }).click();
+  page.once("dialog", (d) => void d.accept());
+  await page.getByRole("button", { name: "Load the example" }).click();
+  const delivery = page.locator(".vg-card").nth(0), migration = page.locator(".vg-card").nth(1);
+  // Tuesday morning: everything fits.
+  await expect(delivery).toContainText("On track");
+  await expect(migration).toContainText("On track");
+  // Ana says the payments need 10 h more, not 4.
+  await delivery.locator("summary").click();
+  const left = delivery.locator(".vg-left input").first();
+  await left.fill("10");
+  await left.press("Enter");
+  await expect(delivery).toContainText("You are still in time");
+  await expect(delivery).toContainText("6 h do not fit");
+  await expect(delivery).toContainText("Decide before Wed 13 Jan, 11:00");
+  await expect(delivery.locator(".solution")).toHaveCount(3);
+  await expect(page.locator(".top .tabs button", { hasText: "Vigía" }).locator(".count")).toHaveText("1");
+  // Asking about a date saves nothing.
+  await page.locator(".vg-form select").selectOption({ label: "Friday delivery" });
+  await page.locator('.vg-form input[type="date"]').fill("2027-01-18");
+  await expect(page.locator(".vg-answer")).toContainText("fit before Mon 18 Jan, 18:00");
+  await expect(page.locator(".vg-card")).toHaveCount(2);
+  // Approve the recommended option: the delivery is back on track and the migration did not move.
+  await delivery.getByRole("button", { name: "Approve" }).first().click();
+  await expect(delivery).toContainText("On track");
+  await expect(delivery).toContainText("Beto Díaz");
+  await expect(migration).toContainText("On track");
+  await expect(migration).toContainText("Thu 14 Jan, 18:00");
+});

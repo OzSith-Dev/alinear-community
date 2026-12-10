@@ -87,3 +87,41 @@ VG-01 a VG-12).
 4. Demo sin cuenta con reloj de demostración.
 
 **Despliegue.** Ninguno. No se tocó producción ni la vista previa de Community.
+
+## Entrega 2 · 2026-12-09 · Fase 2 (primera parte): la tarjeta y «¿Puedo prometer esta fecha?»
+
+**Base.** Se integró `main` de Community en su commit `1c9e414` (historial, lápiz y barra superior), para construir
+sobre lo mismo que está en producción.
+
+**Cambio.** Sección nueva «Vigía» en la barra, con el número de compromisos en riesgo o sin estimación.
+
+- `apps/web/src/views/VigiaView.tsx`:
+  - Una tarjeta por compromiso. Estados: «En plazo», «Todavía estás a tiempo», «La fecha ya no se puede cumplir»,
+    «Necesita actualización» y «Cumplido».
+  - La tarjeta muestra la evidencia por persona (horas por hacer y horas libres antes de la fecha), la brecha, el
+    límite para decidir, las opciones con la recomendada primero y los compromisos protegidos que no se mueven.
+  - «Horas restantes, tarea por tarea»: la estimación se escribe ahí y queda con su fecha.
+  - «¿Puedo prometer esta fecha?»: se elige qué se entrega y cuándo; la respuesta se calcula sobre una copia y solo
+    se guarda si se pide.
+  - Reloj de demostración para planes de ejemplo (`demoNow`); los planes reales usan la hora del equipo.
+- `approveOption` (en `vigia.ts`): al aprobar, vuelve a evaluar el compromiso sobre el plan tal como está en ese
+  momento y aplica la opción solo si sigue ofrecida. El guardado en la nube mantiene además el control de versión
+  que ya existía.
+- `model.ts`: `addCommitment`, `removeCommitment`, `setRemaining`; al eliminar una tarea se van sus compromisos y
+  estimaciones.
+- El historial registra fechas prometidas, cambios de fecha y estimaciones de horas restantes.
+- El ejemplo se carga desde la propia sección («Cargar el ejemplo»), también sin cuenta.
+
+**Pruebas ejecutadas.** `npm run typecheck` sin errores; `npm test`: 100 pasan (VG-13: una opción calculada antes
+de un cambio ajeno no se aplica; VG-14: operaciones del modelo); `npm run test:e2e`: 10 pasan, una nueva que recorre
+el caso completo en el navegador: en plazo → aviso con brecha de 6 h y límite del miércoles 11:00 → pregunta por
+otra fecha sin guardar → aprobar → la entrega vuelve a estar en plazo y la migración protegida no cambia.
+
+**Pendientes.**
+
+1. Revisión programada con el navegador cerrado y bandeja de avisos sin duplicados. Necesita un servicio de AWS
+   (tarea programada) y una tabla nueva: se entrega el plan antes de activar nada.
+2. Editar el perfil de las personas en pantalla (hoy «apta» solo funciona en el ejemplo).
+3. Entrada directa al caso sin cuenta desde la portada y medición para el video.
+
+**Despliegue.** Ninguno.

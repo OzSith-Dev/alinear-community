@@ -57,6 +57,8 @@ export interface Plan {
   commitments?: Commitment[];
   /** Hours still to do on a task as estimated by a person on a date, by task id. Never derived from logged hours. */
   remaining?: Record<string, RemainingEstimate>;
+  /** A fixed "now" (local date-time) for a demonstration plan; absent in real plans, which use the clock. */
+  demoNow?: string;
   /** Counter for new ids. */
   seq: number;
 }
@@ -252,6 +254,39 @@ function dropTasks(plan: Plan, gone: Set<string>): void {
   plan.input.assignments = plan.input.assignments.filter((a) => !gone.has(a.taskId));
   plan.input.dependencies = plan.input.dependencies.filter((d) => !gone.has(d.predecessorId) && !gone.has(d.successorId));
   if (plan.timeLog) plan.timeLog = plan.timeLog.filter((e) => !gone.has(e.taskId));
+  if (plan.commitments) { plan.commitments = plan.commitments.filter((c) => !gone.has(c.taskId)); if (!plan.commitments.length) delete plan.commitments; }
+  if (plan.remaining) { for (const id of gone) delete plan.remaining[id]; if (!Object.keys(plan.remaining).length) delete plan.remaining; }
+}
+
+// ------------------------------------------------------------------ commitments (Vigía)
+
+export const MAX_COMMITMENTS = 20;
+
+/** Promises a date for a task, a section or a milestone. Returns the id, or null when it cannot be added. */
+export function addCommitment(plan: Plan, taskId: string, promised: string, isProtected: boolean): string | null {
+  const t = find(plan, taskId);
+  if (!t || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(promised) || (plan.commitments?.length ?? 0) >= MAX_COMMITMENTS) return null;
+  const id = nextId(plan, "c");
+  (plan.commitments ??= []).push({ id, name: t.name, taskId, promised, protected: isProtected });
+  return id;
+}
+
+export function removeCommitment(plan: Plan, id: string): void {
+  if (!plan.commitments) return;
+  plan.commitments = plan.commitments.filter((c) => c.id !== id);
+  if (!plan.commitments.length) delete plan.commitments;
+}
+
+/** The hours a person says are left on a task, on a date. A negative or missing value removes the estimate. */
+export function setRemaining(plan: Plan, taskId: string, minutes: number | null, asOf: string): boolean {
+  const t = find(plan, taskId);
+  if (!t || t.kind !== "task" || !isLocalDate(asOf)) return false;
+  if (minutes === null || minutes < 0 || !Number.isFinite(minutes)) {
+    if (plan.remaining) { delete plan.remaining[taskId]; if (!Object.keys(plan.remaining).length) delete plan.remaining; }
+    return true;
+  }
+  (plan.remaining ??= {})[taskId] = { minutes: Math.min(Math.round(minutes), 100000), asOf };
+  return true;
 }
 
 // ------------------------------------------------------------------ tasks

@@ -56,6 +56,7 @@ export function vigiaCase(lang: "en" | "es" = "es"): { plan: Plan; ids: CaseIds 
     { id: ids.commitmentA, name: n.delivery, taskId: ids.delivery, promised: CASE.promisedA, protected: false },
     { id: ids.commitmentB, name: n.migration, taskId: ids.migration, promised: CASE.promisedB, protected: true },
   ];
+  plan.demoNow = CASE.now;
   return { plan, ids };
 }
 

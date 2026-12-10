@@ -20,7 +20,7 @@
  */
 
 import {
-  addDays, intersectIntervals, resourceIntervalsOn, schedule, splitLocalDateTime, makeLocalDateTime,
+  addDays, calendarIntervalsOn, intersectIntervals, resourceIntervalsOn, schedule, splitLocalDateTime, makeLocalDateTime,
   type ScheduleInput, type ScheduleResult, type Task, type TimeInterval,
 } from "@alinear/scheduling";
 import { calendarOf, type Commitment, type Plan } from "./model.ts";
@@ -394,4 +394,34 @@ export function canPromise(plan: Plan, taskId: string, promised: string, now: st
 /** Every commitment of the plan, in the order they were made. */
 export function assessAll(plan: Plan, now: string): Assessment[] {
   return (plan.commitments ?? []).map((c) => assess(plan, c, now));
+}
+
+/** The end of the working day of the plan on a date: what "by Friday" means. A day off ends when a full day would. */
+export function endOfDay(plan: Plan, date: string): string {
+  const cal = plan.input.calendars[0];
+  const ivs = cal ? calendarIntervalsOn(cal, date) : [];
+  return makeLocalDateTime(date, ivs.length ? ivs[ivs.length - 1]!.end : plan.settings.dayEnd);
+}
+
+/** The same option in a fresh assessment, or null when it is no longer offered: what approving checks before applying. */
+export function sameOption(a: Assessment, option: Option): Option | null {
+  if (a.status !== "at_risk") return null;
+  return a.options.find((o) => (o.kind === "reassign" && option.kind === "reassign"
+    ? o.taskId === option.taskId && o.fromId === option.fromId && o.toId === option.toId
+    : o.kind === "accept_date" && option.kind === "accept_date" && o.finish === option.finish)) ?? null;
+}
+
+/**
+ * Approves an option on the plan given (a draft the caller owns): the commitment is assessed again on that very plan
+ * and the option is applied only if it is still offered. Returns false, leaving the plan untouched, when it is not.
+ */
+export function approveOption(plan: Plan, commitmentId: string, option: Option, now: string): boolean {
+  const c = plan.commitments?.find((x) => x.id === commitmentId);
+  if (!c) return false;
+  const fresh = sameOption(assess(plan, c, now), option);
+  if (!fresh) return false;
+  const next = applyOption(plan, commitmentId, fresh);
+  plan.input.assignments = next.input.assignments;
+  if (next.commitments) plan.commitments = next.commitments;
+  return true;
 }

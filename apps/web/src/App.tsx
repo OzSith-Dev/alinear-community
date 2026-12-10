@@ -21,6 +21,8 @@ import { ProgressView } from "./views/ProgressView.tsx";
 import { MemberView } from "./views/MemberView.tsx";
 import { EditableName } from "./views/EditableName.tsx";
 import { HistoryPanel } from "./views/HistoryPanel.tsx";
+import { VigiaView } from "./views/VigiaView.tsx";
+import { assessAll } from "./vigia.ts";
 import { Tour, markTourSeen, tourSeen, type TourTab } from "./views/Tour.tsx";
 import { LangToggle, ThemeButton, UserMenu } from "./views/UserMenu.tsx";
 
@@ -34,7 +36,7 @@ const SHARE = QUERY.get("share");
 const RESET = SHARE ? null : QUERY.get("token");
 /** Personal link of a team member: their tasks and reports, without an account. */
 const MEMBER = QUERY.get("member");
-type Tab = "plan" | "tracking" | "calendar" | "team" | "time" | "progress" | "conflicts" | "settings";
+type Tab = "vigia" | "plan" | "tracking" | "calendar" | "team" | "time" | "progress" | "conflicts" | "settings";
 type SaveStatus = "saved" | "saving" | "error" | "conflict";
 
 function Brand() {
@@ -300,10 +302,13 @@ function Workspace({ initial, cloud, user, readOnly = false, t, lang, onLang, on
     return () => window.removeEventListener("keydown", onKey);
   }, [store]);
 
+  // Commitments at risk or waiting for an estimate, at the clock of the plan (a demonstration plan has its own).
+  const watchNow = plan.demoNow ?? `${todayLocal()}T${new Date().toTimeString().slice(0, 5)}`;
+  const alerts = useMemo(() => assessAll(plan, watchNow).filter((a) => a.status === "at_risk" || a.status === "needs_update").length, [plan, watchNow]);
   const leaves = plan.input.tasks.filter((x) => x.kind !== "summary").length;
   const statusText = status === "saving" ? t("saving") : status === "error" ? t("saveError") : cloudId ? t("saved") : t("savedLocally");
   const tabs: Array<{ id: Tab; label: string; count?: number }> = [
-    { id: "plan", label: t("tabPlan") }, { id: "tracking", label: t("tabTracking") }, { id: "calendar", label: t("tabCalendar") }, { id: "team", label: t("tabTeam") }, { id: "time", label: t("tabTime") }, { id: "progress", label: t("tabProgress") }, { id: "conflicts", label: t("tabConflicts"), count: overloads.length }, { id: "settings", label: t("tabSettings") },
+    { id: "plan", label: t("tabPlan") }, { id: "tracking", label: t("tabTracking") }, { id: "calendar", label: t("tabCalendar") }, { id: "team", label: t("tabTeam") }, { id: "time", label: t("tabTime") }, { id: "progress", label: t("tabProgress") }, { id: "conflicts", label: t("tabConflicts"), count: overloads.length }, { id: "vigia", label: t("tabVigia"), count: alerts }, { id: "settings", label: t("tabSettings") },
   ];
 
   // Saves whatever is pending and waits for a save already on its way.
@@ -366,6 +371,7 @@ function Workspace({ initial, cloud, user, readOnly = false, t, lang, onLang, on
         {tab === "conflicts" && <ConflictsView store={store} overloads={overloads} t={t} lang={lang} onGoTo={(pid, tid) => { setProjectId(pid); setFocusTask(tid); setTab("plan"); }} />}
         {tab === "tracking" && <TrackingView store={store} t={t} lang={lang} onGoTo={(pid, tid) => { setProjectId(pid); setFocusTask(tid); setTab("plan"); }} />}
         {tab === "calendar" && <CalendarView store={store} t={t} lang={lang} onGoTo={(pid, tid) => { setProjectId(pid); setFocusTask(tid); setTab("plan"); }} />}
+        {tab === "vigia" && <VigiaView store={store} t={t} lang={lang} onGoTo={(pid, tid) => { setProjectId(pid); setFocusTask(tid); setTab("plan"); }} />}
         {tab === "settings" && <SettingsView store={store} t={t} lang={lang} onLang={onLang} share={share} />}
       </main>
       <Footer t={t} stats={`${leaves} ${t("tasks")} · ${plan.input.resources.length} ${t("people")} · ${t("recalculated")} ${computed.elapsedMs < 10 ? computed.elapsedMs.toFixed(1) : Math.round(computed.elapsedMs)} ms`} />
