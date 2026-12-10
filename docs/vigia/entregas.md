@@ -168,3 +168,47 @@ de EventBridge: no hay todavía una dirección a la que llamar.
 3. Editar el perfil de las personas; entrada directa al caso desde la portada; medición para el video.
 
 **Despliegue.** Ninguno.
+
+## Entrega 4 · 2026-12-10 · Despliegue en la vista previa y llamada horaria
+
+**Dónde quedó.** El plan gratuito no permitió ni una app separada («maximum number of backends for your account»)
+ni un tercer entorno en la app `alinear-community` («maximum number of environments for this app»). Con
+autorización, Vigía se desplegó sobre el entorno `preview` de esa app:
+https://preview-erjx--alinear-community.amplify.app. Reemplaza lo que había en la vista previa (solo cuentas de
+prueba). Producción, `main` de Community y su repositorio público no se tocaron.
+
+**Cambio.**
+
+- `.gitattributes`: las migraciones se guardan siempre con fin de línea LF. El primer despliegue falló con
+  `MIGRATION_FAILED` («already applied with a different checksum») porque este clon las tenía en CRLF y la suma se
+  calcula byte a byte.
+- Despliegue `ys0t7yjvb3` en `preview`: se aplicó `20261215090000_vigia_alerts` (las otras seis ya estaban).
+- Variable secreta `VIGIA_CRON_KEY` en `preview`. El valor vive solo ahí y en `.env.vigia` (fuera de git).
+- EventBridge en us-east-2: conexión `alinear-vigia-preview` (cabecera `x-vigia-key`), destino
+  `alinear-vigia-preview-check` (`POST /api/vigia/check`), regla `alinear-vigia-preview-hourly` (`rate(1 hour)`) y
+  rol `alinear-vigia-preview-events`, que solo puede invocar ese destino y solo lo asume esa regla.
+- `scripts/vigia-check-preview.mjs`: comprobación de la bandeja contra la vista previa con una cuenta de prueba.
+
+**Pruebas ejecutadas.**
+
+- `/api/health` responde `{"mail":true,"ai":true,"vigia":true}`. `/api/vigia/check` responde 401 sin llave y con
+  llave incorrecta, y 200 con la correcta, leyendo los planes guardados con el rol del entorno.
+- Bandeja en la vista previa (`scripts/vigia-check-preview.mjs`, cuenta de prueba): la tarjeta pasa a «todavía
+  estás a tiempo»; al guardar, «Mis planificaciones» muestra el aviso con la brecha de 6 h, la salida y «detectado
+  al cambiar el plan»; la revisión programada no lo duplica; al aprobar la salida, el aviso desaparece.
+- Regla de EventBridge: puesta un momento en `rate(1 minute)`, registró 2 invocaciones y 0 fallidas en CloudWatch;
+  quedó de vuelta en `rate(1 hour)`, habilitada.
+- `aws amplifygen3 db lint --env preview`: sin hallazgos.
+
+**No probado.** Un aviso creado por la revisión programada (no por un cambio en pantalla) contra el backend
+desplegado: ese camino solo está probado contra el backend local (Entrega 3).
+
+**Pendientes.**
+
+1. El rol `alinear-vigia-preview-amplify` (del intento de app separada) sigue sin uso; borrarlo requiere autorización.
+2. Mientras Vigía ocupe `preview`, Community no tiene dónde ensayar cambios antes de producción. Si se despliega
+   Community ahí de nuevo, la tabla `vigia_alerts` queda (las migraciones no se deshacen) y la regla horaria
+   empezará a recibir 404: hay que deshabilitarla antes.
+3. Editar el perfil de las personas; entrada directa al caso desde la portada; medición para el video.
+
+**Despliegue.** Sí: entorno `preview` de la app `alinear-community`, despliegue `ys0t7yjvb3`. Producción, no.
