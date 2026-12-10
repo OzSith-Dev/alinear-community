@@ -9,9 +9,9 @@ Alinear Community: plan projects against the hours your team really has
 ## Short description (under 512 characters)
 
 Alinear Community is a free, open-source project planner that schedules from work, not from dates. You enter the hours
-each task takes and who does it; an engine running in the browser works out the dates from each person's real calendar,
-shows who is over-allocated across all your projects, and simulates ways out before you commit to one. AI on Amazon
-Bedrock drafts a plan from one sentence; you decide. Built on AWS Amplify.
+each task takes and who does it; an engine in the browser works out the dates from each person's real calendar. Vigía
+watches promised dates: it warns while one can still be saved, and checks each way out on a copy of the plan before
+you approve it, without promising more time than it checked. Built on AWS Amplify.
 
 ## Category
 
@@ -73,6 +73,20 @@ Around that engine the app answers the questions a team lead asks during a real 
   hours, progress and problems. The lead answers in a conversation per task and decides which reports go into the plan.
 - **Can I show this to someone?** A read-only link that works without an account, a calendar view, and the whole plan
   as an Excel workbook.
+- **Can I still make the date I promised?** Vigía watches every promised date. On the worked case in the app, Ana
+  says on Tuesday morning that a task needs 10 more hours. Vigía adds up what she still has to do before Friday
+  against the hours she really has free: 16 against 10, six short. The timeline still says Wednesday; the first date
+  that fits without changing anything is Monday. It offers two ways out that keep Friday, each worked out on a copy
+  of the whole plan, and it never moves a protected commitment of another client to make room.
+
+What Vigía does not do is promise more time than it checked. My first version said "decide before Wednesday at
+11:00", worked out from the free hours of the person taking the work. An audit of the product moved the clock one
+minute and the option was gone, because with nothing recorded the person who is short keeps losing free hours. Now
+each way out is worked out again, whole plan, at every working hour after now, with only the clock moved. The card
+says what it found: checked at 09:00, it works if you decide now; at the next hour checked, 10:00, it no longer does,
+and why. The old figure is still shown, labelled as an estimate that holds only if the work goes on as planned and
+is recorded. It is a less impressive sentence, and a true one. Approving checks again, and an option that expired or
+changed is not applied.
 
 What it deliberately does not do is fix the plan for you. Automatic leveling moves dates behind your back, and the
 person who made the commitments finds out last. Alinear reports and simulates. The person in charge decides.
@@ -158,7 +172,7 @@ want to be exact about it: the scheduling engine, about 2,300 lines with its tes
 separate closed-source product, and its code is published here for the first time. It has no dependencies and no I/O;
 it turns tasks, people and calendars into dates and conflicts.
 
-Everything else, about 6,800 lines and roughly three quarters of the code, was written for this competition: the web
+Everything else, about 13,900 lines and roughly six in seven of the code, was written for this competition: the web
 application with its grid and Gantt chart, the plan model, the simulated ways out of a conflict, tracking, the time
 log, personal links and team reports, notices by email, drafts with AI, the database with its row level security and
 the Amplify setup. The README has the breakdown by folder.

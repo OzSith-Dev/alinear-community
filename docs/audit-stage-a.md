@@ -33,14 +33,33 @@ protected dates and the lead's approval work as before.
 - It stops at the first block where the option is gone. If it would work again later, that is not announced.
 - "As recorded" is strict: time going by with nothing recorded eats the free hours of whoever is short. That is what
   the app really does an hour later, so it is what the card promises.
-- Each block is a full assessment: about 8 ms on the worked case, so up to about 200 ms for a commitment whose window
-  stays open for 24 blocks. Fine for small plans; not measured on large ones.
+- Measured on the largest plan this edition allows (3 projects, 198 rows, 180 tasks, 20 people, 120 links, 12
+  promised dates, 71 kB; `apps/web/src/vigia-scale.test.ts`), one cold run in this container: opening the Vigía tab
+  takes about 2.6 s (it was about 6.3 s on `main` before this change, measured the same way). The windows add about
+  0.6 s of that; each block checked costs about 65 ms there, so a window that stays open for all 24 blocks could add
+  about 1.6 s to one commitment. On the worked case a full assessment is about 8 ms.
+- The work runs in the browser's main thread: on a plan of that size the tab is unresponsive for those seconds.
 - The history does not record a start being classified.
 - Suggestions that were shown before for a project with somebody overloaded (for instance "add Beto" on the worked
   case before the bad news) are gone on purpose.
 
+## Validation asked for before merging (10 Dec 2026)
+
+- **Adding Beto on the rescue case** (`VA-B1`): before, the portal ends by the links on Tuesday 16:00 with Ana asked
+  for 10 h over her Tuesday. With Beto on the acceptance tests it reads Tuesday 13:00, and the forecast that fits
+  moves from Friday 16:00 to Friday 12:00, but Ana is still asked for 7 h over her Tuesday. That open conflict is why
+  the suggestion is withheld, and the screen names it.
+- **Control** (`VA-B2`): on the worked case for delivering sooner, nobody is overloaded; adding Beto is offered,
+  ends Thursday 12:00 instead of Friday 16:00 (11 working hours, for 11 hours of Beto), and the protected inventory
+  of the other client reads the same.
+- **The window** (`VA-V1a`, `VA-V1g`): 09:00 to 09:01 reproduced. The card shows checked until 09:00 and gone at
+  10:00. Approving the option seen at 09:00 works at 09:00 and is refused at 09:01, 09:59 and 10:00. The second
+  option was checked until 14:00: approving a fresh one at 12:00 and 14:00 works, at 15:00 it is not offered.
+- **Script and article** use only these figures and promise no exact deadline.
+
 ## Tests
 
-`apps/web/src/vigia-audit.test.ts`: 14 cases, one group per finding. Unit tests 172, type check, build and the 17
+`apps/web/src/vigia-audit.test.ts`: 17 cases, one group per finding plus Beto and the expired option;
+`apps/web/src/vigia-scale.test.ts`: the large plan. Unit tests 172, type check, build and the 17
 end-to-end flows pass. To see it without AWS: `npm run build && npm run preview -w @alinear/web`, then "See a promised
 date saved in time" on the front page.

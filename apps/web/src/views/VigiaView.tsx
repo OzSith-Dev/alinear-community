@@ -24,6 +24,9 @@ export function whenText(lang: Lang, dt: string): string {
   return `${day}, ${dt.slice(11, 16)}`;
 }
 
+/** "mié 13 ene": a local date of the plan, without the hour. */
+const dayText = (lang: Lang, date: string): string => whenText(lang, `${date}T00:00`).replace(/, \d\d:\d\d$/, "");
+
 type Open = Extract<Assessment, { status: "on_track" | "at_risk" }>;
 
 export function VigiaView({ store, t, lang, onGoTo }: { store: PlanStore; t: T; lang: Lang; onGoTo: (projectId: string, taskId: string) => void }) {
@@ -36,7 +39,7 @@ export function VigiaView({ store, t, lang, onGoTo }: { store: PlanStore; t: T; 
   const results = useMemo(() => commitments.map((c) => ({ c, a: assess(plan, c, now) })), [plan, now]);  // eslint-disable-line react-hooks/exhaustive-deps
   const [notice, setNotice] = useState<string | null>(null);
   const project = useMemo(() => new Map(plan.input.projects.map((p) => [p.id, p.name] as const)), [plan]);
-  const better = useMemo(() => gains(plan, now), [plan, now]);
+  const better = useMemo(() => gains(plan, now, results.map((r) => r.a)), [plan, now, results]);
   const held = useMemo(() => gainHolds(plan, now, undefined, results.map((r) => r.a)), [plan, now, results]);
   const starts = useMemo(() => keptStarts(plan, now), [plan, now]);
   const addGain = (g: Gain) => {
@@ -116,7 +119,7 @@ export function VigiaView({ store, t, lang, onGoTo }: { store: PlanStore; t: T; 
   const missingText = (m: Missing): string => {
     const name = task.get(m.taskId)?.name || "—";
     const what = m.kind === "owner" ? t("vgMissOwner", { task: name }) : t(m.kind === "estimate" ? "vgMissEstimate" : "vgMissUnplaced", { task: name, people: names(m.resourceIds) || "—" });
-    return m.since ? `${what} ${t("vgMissSince", { date: whenText(lang, `${m.since}T00:00`).split(",")[0]! })}` : what;
+    return m.since ? `${what} ${t("vgMissSince", { date: dayText(lang, m.since) })}` : what;
   };
   /** The window of an option: what was checked, where it stops and why, and the estimate named as one. */
   const windowLines = (o: Extract<Option, { kind: "reassign" | "share" }>) => {
@@ -245,7 +248,7 @@ export function VigiaView({ store, t, lang, onGoTo }: { store: PlanStore; t: T; 
                   ? t("vgHoldRisk", { project: project.get(h.projectId) ?? "—" })
                   : h.reason === "needs_update"
                   ? t("vgHoldData", { project: project.get(h.projectId) ?? "—", tasks: h.missing.map((m) => `«${task.get(m.taskId)?.name || "—"}»`).join(", ") })
-                  : t("vgHoldOver", { project: project.get(h.projectId) ?? "—", people: names(h.resourceIds), n: h.resourceIds.length })}</li>
+                  : t("vgHoldOver", { project: project.get(h.projectId) ?? "—", what: h.overloads.slice(0, 4).map((o) => t("vgHoldOverDay", { person: person.get(o.resourceId) ?? "?", hours: hoursText(o.minutes), date: dayText(lang, o.date) })).join("; ") || names(h.resourceIds) })}</li>
               ))}
             </ul>
           )}

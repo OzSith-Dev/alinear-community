@@ -53,7 +53,16 @@ export type Gain =
  *  - "needs_update": hours left unknown, or work with nobody on it.
  *  - "overloaded": somebody on it is asked for more than their day, so the end worked out from the links is not real.
  */
-export interface GainHold { projectId: string; reason: "at_risk" | "needs_update" | "overloaded"; commitmentIds: string[]; missing: Missing[]; resourceIds: string[] }
+export interface GainHold {
+  projectId: string;
+  reason: "at_risk" | "needs_update" | "overloaded";
+  commitmentIds: string[];
+  missing: Missing[];
+  resourceIds: string[];
+  /** The conflict that stays open, for "overloaded": who is asked for how many minutes over their day, and when. */
+  overloads: Overload[];
+}
+export interface Overload { resourceId: string; date: string; minutes: number }
 
 /** A start kept on a task that is still ahead: what holds it, and whether a suggestion may lift it. */
 export interface KeptStart { taskId: string; projectId: string; start: string; kind: StartKind | "unknown" }
@@ -106,11 +115,18 @@ const key = (g: Gain): string => (g.kind === "add" ? `add|${g.taskId}|${g.resour
  * The projects that get no suggestion at `now`, and why. `assessed` may be given when the commitments were already
  * assessed at that clock.
  */
-export function gainHolds(plan: Plan, now: string, fc: Forecast = forecast(plan, now), assessed: Assessment[] = assessAll(plan, now)): GainHold[] {
+export function gainHolds(plan: Plan, now: string, fc: Forecast = forecast(plan, now), assessed: Assessment[] = assessAll(plan, now, false)): GainHold[] {
   const out: GainHold[] = [];
   const projectOf = new Map(plan.input.tasks.map((t) => [t.id, t.projectId] as const));
   const over = new Set<string>();
-  for (const c of fc.result.conflicts) if (c.code === "demand_overflow") over.add(c.resourceId);
+  const days = new Map<string, Overload>();
+  for (const c of fc.result.conflicts) {
+    if (c.code !== "demand_overflow") continue;
+    over.add(c.resourceId);
+    // A person's whole day; the same day counted again inside one project is the same hours, not more.
+    if (c.scope === "resource") days.set(`${c.resourceId}|${c.date}`, { resourceId: c.resourceId, date: c.date, minutes: c.excessMinutes });
+  }
+  const overloadsOf = (ids: string[]): Overload[] => [...days.values()].filter((d) => ids.includes(d.resourceId)).sort((a, b) => a.date.localeCompare(b.date) || a.resourceId.localeCompare(b.resourceId));
   for (const p of plan.input.projects) {
     const open = fc.input.tasks.filter((t) => t.projectId === p.id && t.kind === "task" && (fc.remaining.has(t.id) || fc.stale.has(t.id))).map((t) => t.id);
     if (!open.length) continue;
@@ -119,9 +135,9 @@ export function gainHolds(plan: Plan, now: string, fc: Forecast = forecast(plan,
     const missing = missingOf(plan, fc, plan.input.tasks.filter((t) => t.projectId === p.id && t.kind === "task").map((t) => t.id));
     const risky = mine.filter((c) => status(c.id) === "at_risk").map((c) => c.id);
     const people = [...new Set(plan.input.assignments.filter((a) => open.includes(a.taskId)).map((a) => a.resourceId))].filter((id) => over.has(id));
-    if (missing.length) out.push({ projectId: p.id, reason: "needs_update", commitmentIds: mine.filter((c) => status(c.id) === "needs_update").map((c) => c.id), missing, resourceIds: [] });
-    else if (risky.length) out.push({ projectId: p.id, reason: "at_risk", commitmentIds: risky, missing: [], resourceIds: [] });
-    else if (people.length) out.push({ projectId: p.id, reason: "overloaded", commitmentIds: [], missing: [], resourceIds: people });
+    if (missing.length) out.push({ projectId: p.id, reason: "needs_update", commitmentIds: mine.filter((c) => status(c.id) === "needs_update").map((c) => c.id), missing, resourceIds: [], overloads: [] });
+    else if (risky.length) out.push({ projectId: p.id, reason: "at_risk", commitmentIds: risky, missing: [], resourceIds: [], overloads: [] });
+    else if (people.length) out.push({ projectId: p.id, reason: "overloaded", commitmentIds: [], missing: [], resourceIds: people, overloads: overloadsOf(people) });
   }
   return out;
 }
@@ -137,22 +153,22 @@ export function keptStarts(plan: Plan, now: string): KeptStart[] {
  * Every suggestion for each project still open at `now`, the recommended one of each project first. Projects whose
  * end today cannot be trusted get none: see `gainHolds`.
  */
-export function gains(plan: Plan, now: string): Gain[] {
+export function gains(plan: Plan, now: string, assessed?: Assessment[]): Gain[] {
   const fc = forecast(plan, now);
   const base = overload(fc.result);
-  const held = new Set(gainHolds(plan, now, fc).map((h) => h.projectId));
+  const held = new Set(gainHolds(plan, now, fc, assessed).map((h) => h.projectId));
   const profileOf = new Map(plan.input.resources.map((r) => [r.id, r.profile] as const));
   const commitments = plan.commitments ?? [];
   const protectedIds = commitments.filter((c) => c.protected).map((c) => c.id);
   const endOf = (f: Forecast, taskId: string): string | null =>
     f.result.tasks[taskId]?.finish ?? scopeLeaves(plan, taskId).map((id) => f.result.tasks[id]?.finish ?? null).reduce((a: string | null, b) => (a === null ? b : b === null ? a : a > b ? a : b), null);
   let risky: Set<string> | null = null;
-  const atRisk = (p: Plan): Set<string> => new Set(assessAll(p, now).filter((a) => a.status === "at_risk").map((a) => a.commitmentId));
+  const atRisk = (p: Plan): Set<string> => new Set(assessAll(p, now, false).filter((a) => a.status === "at_risk").map((a) => a.commitmentId));
   /** The checks that cost the most, kept for the candidates that already end sooner without overloading anyone. */
   const safe = (trial: Plan): boolean => {
     if (!commitments.length) return true;
-    if (!protectedIntact(plan, trial, now)) return false;
-    risky ??= atRisk(plan);
+    if (!protectedIntact(plan, trial, now, undefined, { before: fc })) return false;
+    risky ??= assessed ? new Set(assessed.filter((a) => a.status === "at_risk").map((a) => a.commitmentId)) : atRisk(plan);
     return [...atRisk(trial)].every((id) => risky!.has(id));
   };
   const impactsOf = (tf: Forecast): GainImpact[] => commitments

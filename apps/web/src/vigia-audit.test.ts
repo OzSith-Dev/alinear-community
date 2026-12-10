@@ -3,9 +3,9 @@
  * invented data. "Frozen" means: the plan exactly as recorded, with only the clock moved.
  */
 import { describe, expect, it } from "vitest";
-import { addAbsence, addShift, markStart, setProgress, setSchedule, setStart, startKind, type Plan } from "./model.ts";
+import { addAbsence, addShift, addToTask, markStart, setProgress, setSchedule, setStart, startKind, type Plan } from "./model.ts";
 import { applyGain, gainHolds, gains, keptStarts } from "./vigia-gains.ts";
-import { approve, applyOption, assess, changedMaterially, decisionBlocks, protectedIntact, sameOption, WINDOW_BLOCKS, type Assessment, type Option } from "./vigia.ts";
+import { approve, applyOption, assess, changedMaterially, decisionBlocks, forecast, protectedIntact, sameOption, WINDOW_BLOCKS, type Assessment, type Option } from "./vigia.ts";
 import { alertsFor } from "./vigia-alerts.ts";
 import { CASE, reportSlip, vigiaCase } from "./vigia-case.ts";
 import { GAINS_CASE, gainsCase } from "./vigia-gains-case.ts";
@@ -218,5 +218,82 @@ describe("V4 no green, and no suggestion, on data that is not there", () => {
     const orphan = structuredClone(slipped);
     orphan.input.assignments = orphan.input.assignments.filter((x) => x.taskId !== ids.payments);
     expect(approve(orphan, ids.commitmentA, o, CASE.now)).toBe("gone");
+  });
+});
+
+describe("adding Beto: before and after, on invented data", () => {
+  const H = 60;
+  const end = (plan: Plan, projectId: string, now: string): string => { const f = forecast(plan, now); return plan.input.tasks.filter((t) => t.projectId === projectId).map((t) => f.result.tasks[t.id]?.finish ?? "").sort().at(-1)!; };
+  /** Who is asked for more than their day, and when, whatever the project (a person shared by two projects counts once). */
+  const over = (plan: Plan, now: string) => [...new Map(gainHolds(plan, now).flatMap((h) => h.overloads).map((o) => [`${o.resourceId}|${o.date}`, o] as const)).values()];
+
+  it("VA-B1 on the rescue case it is not offered: with Beto on the tests the end moves, but Ana is still asked for 7 h over her Tuesday", () => {
+    const { plan, ids } = vigiaCase();   // Tuesday 09:00, before the bad news
+    const portal = plan.input.projects[0]!.id;
+    // Before: by the links the portal ends on Tuesday 16:00, with Ana asked for 10 h more than her day.
+    expect(end(plan, portal, CASE.now)).toBe("2027-01-12T16:00");
+    expect(over(plan, CASE.now)).toEqual([{ resourceId: ids.ana, date: "2027-01-12", minutes: 10 * H }]);
+    const before = open(assess(plan, commitment(plan, ids.commitmentA), CASE.now));
+    expect(before).toMatchObject({ status: "on_track", firstViable: "2027-01-15T16:00" });
+    // The simulation, on a copy.
+    const frozen = JSON.stringify(plan);
+    const trial = structuredClone(plan);
+    expect(addToTask(trial, ids.acceptance, ids.beto)).toBe(true);
+    expect(JSON.stringify(plan)).toBe(frozen);
+    // After: the end by the links reads Tuesday 13:00, which is the figure that used to be shown as the gain.
+    expect(end(trial, portal, CASE.now)).toBe("2027-01-12T13:00");
+    // The conflict that stays open: Ana still has 7 h more than her Tuesday. That is why it is discarded.
+    expect(over(trial, CASE.now)).toEqual([{ resourceId: ids.ana, date: "2027-01-12", minutes: 7 * H }]);
+    // What it would really do: the forecast that fits moves from Friday 16:00 to Friday 12:00, and the migration is untouched.
+    expect(open(assess(trial, commitment(trial, ids.commitmentA), CASE.now))).toMatchObject({ status: "on_track", firstViable: "2027-01-15T12:00" });
+    expect(protectedIntact(plan, trial, CASE.now)).toBe(true);
+    // What the lead sees: no suggestion for the portal, and the conflict by name.
+    expect(gains(plan, CASE.now).filter((g) => g.projectId === portal)).toEqual([]);
+    expect(gainHolds(plan, CASE.now).find((h) => h.projectId === portal)).toMatchObject({ reason: "overloaded", resourceIds: [ids.ana], overloads: [{ resourceId: ids.ana, date: "2027-01-12", minutes: 10 * H }] });
+  });
+
+  it("VA-B2 control: where nobody is overloaded, adding Beto is offered, ends the delivery sooner and leaves the other client's date alone", () => {
+    const { plan, ids } = gainsCase();   // Monday 09:00
+    expect(over(plan, GAINS_CASE.now)).toEqual([]);
+    expect(gainHolds(plan, GAINS_CASE.now)).toEqual([]);
+    expect(end(plan, ids.a, GAINS_CASE.now)).toBe("2027-01-15T16:00");
+    const g = gains(plan, GAINS_CASE.now).find((x) => x.kind === "add")!;
+    expect(g).toMatchObject({ kind: "add", taskId: ids.build, resourceId: ids.beto, from: "2027-01-15T16:00", to: "2027-01-14T12:00", gainedMinutes: 11 * H, addedMinutes: 11 * H, protectedIds: [ids.commitmentB] });
+    const trial = structuredClone(plan);
+    expect(applyGain(trial, g, GAINS_CASE.now)).toBe(true);
+    // After: the delivery ends on Thursday 12:00, nobody is over their day, and the inventory of the other client reads the same.
+    expect(end(trial, ids.a, GAINS_CASE.now)).toBe("2027-01-14T12:00");
+    expect(over(trial, GAINS_CASE.now)).toEqual([]);
+    expect(protectedIntact(plan, trial, GAINS_CASE.now)).toBe(true);
+    expect(end(trial, ids.b, GAINS_CASE.now)).toBe(end(plan, ids.b, GAINS_CASE.now));
+    expect(open(assess(trial, commitment(trial, ids.commitmentB), GAINS_CASE.now))).toMatchObject({ status: "on_track", promised: GAINS_CASE.promisedB });
+    expect(open(assess(trial, commitment(trial, ids.commitmentA), GAINS_CASE.now)).status).toBe("on_track");
+  });
+});
+
+describe("an option past its limit cannot be applied", () => {
+  it("VA-V1g just before the hour shown it is applied; at the hour it is said to stop, and a minute after it was checked, it is refused", () => {
+    const { plan, ids } = vigiaCase();
+    const slipped = reportSlip(plan, ids);
+    const o = timed(open(assess(slipped, commitment(slipped, ids.commitmentA), CASE.now))).find((x) => x.kind === "reassign" && x.taskId === ids.acceptance)!;
+    expect(o.window).toMatchObject({ verifiedUntil: "2027-01-12T09:00", failsAt: "2027-01-12T10:00" });
+    const at = (now: string) => { const copy = structuredClone(slipped); const how = approve(copy, ids.commitmentA, o, now); return { how, touched: JSON.stringify(copy) !== JSON.stringify(slipped) }; };
+    expect(at("2027-01-12T09:00")).toEqual({ how: "applied", touched: true });
+    // The time between the two blocks was never promised: one minute later the same option is already gone.
+    expect(at("2027-01-12T09:01")).toEqual({ how: "gone", touched: false });
+    expect(at("2027-01-12T09:59")).toEqual({ how: "gone", touched: false });
+    expect(at("2027-01-12T10:00")).toEqual({ how: "gone", touched: false });
+    // The second option was checked until 14:00 and stops at 15:00: same proof at its own limit.
+    const p = timed(open(assess(slipped, commitment(slipped, ids.commitmentA), CASE.now))).find((x) => x.kind === "reassign" && x.taskId === ids.payments)!;
+    expect(p.window).toMatchObject({ verifiedUntil: "2027-01-12T14:00", failsAt: "2027-01-12T15:00", atLeast: false });
+    // Seen at 09:00 and approved hours later, its end has moved: it is not applied without a new look.
+    expect(approve(structuredClone(slipped), ids.commitmentA, p, "2027-01-12T12:00")).toBe("changed");
+    // Looked at again at each hour up to its limit, it is there and it is applied; at the hour it stops, it is not offered.
+    for (const now of ["2027-01-12T12:00", "2027-01-12T14:00"]) {
+      const fresh = timed(open(assess(slipped, commitment(slipped, ids.commitmentA), now))).find((x) => x.kind === "reassign" && x.taskId === ids.payments)!;
+      expect(approve(structuredClone(slipped), ids.commitmentA, fresh, now)).toBe("applied");
+    }
+    expect(timed(open(assess(slipped, commitment(slipped, ids.commitmentA), "2027-01-12T15:00"))).some((x) => x.kind === "reassign" && x.taskId === ids.payments)).toBe(false);
+    expect(approve(structuredClone(slipped), ids.commitmentA, p, "2027-01-12T15:00")).toBe("gone");
   });
 });

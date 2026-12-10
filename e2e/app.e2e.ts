@@ -363,7 +363,8 @@ test("Vigía warns while there is still a way out, and approving it leaves the p
   await expect(limit).toHaveAttribute("data-verified-until", "2027-01-12T09:00");
   await expect(limit).toHaveAttribute("data-fails-at", "2027-01-12T10:00");
   await expect(limit).toContainText("Checked at 09:00: this way out works if you decide now.");
-  await expect(limit).toContainText("On Tue 12 Jan, 10:00 it no longer does");
+  await expect(limit).toContainText("At the next hour checked, Tue 12 Jan, 10:00, it no longer does");
+  await expect(limit).toContainText("The time between the two was not checked.");
   await expect(limit).toContainText("Estimate, not a guarantee");
   await expect(limit).toContainText("Wed 13 Jan, 11:00");
   // Three dates, each named: promised, by the links alone, and the forecast that fits.

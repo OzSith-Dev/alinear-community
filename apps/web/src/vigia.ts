@@ -355,8 +355,9 @@ function footprint(fc: Forecast, leaves: string[]): string {
 }
 
 /** True when the forecast of every protected commitment (other than `exceptId`) is the same in both plans. */
-export function protectedIntact(before: Plan, after: Plan, now: string, exceptId?: string): boolean {
-  const a = forecast(before, now), b = forecast(after, now);
+export function protectedIntact(before: Plan, after: Plan, now: string, exceptId?: string, known: { before?: Forecast; after?: Forecast } = {}): boolean {
+  // The forecasts may be handed in when the caller already worked them out at this very clock: same result, less work.
+  const a = known.before ?? forecast(before, now), b = known.after ?? forecast(after, now);
   return (before.commitments ?? []).filter((c) => c.protected && c.id !== exceptId).every((c) => {
     const leaves = scopeLeaves(before, c.taskId);
     const still = (after.commitments ?? []).find((x) => x.id === c.id);
@@ -539,7 +540,8 @@ function verifyWindows(plan: Plan, commitment: Commitment, now: string, options:
   let open = [...pending];
   for (const at of blocks) {
     if (!open.length) break;
-    const a = assess(plan, commitment, at, false);
+    // Only the options still open are looked for: the same answer for them, without trying every other way out.
+    const a = assessAt(plan, commitment, at, false, open.length === 1 ? open[0]! : null);
     const still: Timed[] = [];
     for (const o of open) {
       const w = o.window!;
@@ -564,6 +566,33 @@ function verifyWindows(plan: Plan, commitment: Commitment, now: string, options:
  * plan, which is how "can I promise this date?" is answered without touching anything.
  */
 export function assess(plan: Plan, commitment: Commitment, now: string, windows = true): Assessment {
+  const key = memoKey(plan, commitment, now, windows);
+  const hit = memo.get(key);
+  if (hit) return structuredClone(hit);
+  const out = assessAt(plan, commitment, now, windows, null);
+  { memo.set(key, structuredClone(out)); if (memo.size > MEMO_SIZE) memo.delete(memo.keys().next().value!); }
+  return out;
+}
+
+/**
+ * The last assessments with their windows, by the plan exactly as it is, the commitment and the clock: the screen,
+ * the notices and the suggestions ask the same question several times in a row, and each answer costs a full check.
+ */
+const memo = new Map<string, Assessment>();
+const MEMO_SIZE = 64;
+/** Forgets the assessments kept: for measuring a cold run. */
+export function clearAssessMemo(): void { memo.clear(); }
+function memoKey(plan: Plan, commitment: Commitment, now: string, windows: boolean): string {
+  const text = JSON.stringify(plan);
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
+  return `${(h >>> 0).toString(36)}|${text.length}|${JSON.stringify(commitment)}|${now}|${windows ? "w" : ""}`;
+}
+
+/** The option a block of a window is checked for, or null to look for every option. */
+type Only = Extract<Option, { kind: "reassign" | "share" }> | null;
+
+function assessAt(plan: Plan, commitment: Commitment, now: string, windows: boolean, only: Only): Assessment {
   const commitmentId = commitment.id;
   const fc = forecast(plan, now);
   const leaves = scopeLeaves(plan, commitment.taskId);
@@ -604,6 +633,7 @@ export function assess(plan: Plan, commitment: Commitment, now: string, windows 
         for (const c of plan.input.resources) {
           // Apt: same profile. Available: checked below against their own free time.
           if (c.id === p.resourceId || c.profile !== profile || onTask.has(c.id)) continue;
+          if (only && (only.kind !== "reassign" || only.taskId !== taskId || only.fromId !== p.resourceId || only.toId !== c.id)) continue;
           const moved = { taskId, fromId: p.resourceId, toId: c.id };
           const after = loads(plan, fc, openLeaves, free, now, promised, moved);
           if ([...after.values()].some((x) => x.gapMinutes > 0)) continue;
@@ -618,7 +648,7 @@ export function assess(plan: Plan, commitment: Commitment, now: string, windows 
           const canStart = tf.result.tasks[taskId]?.start ?? null;
           const linked = tf.result.tasks[commitment.taskId]?.finish ?? null;
           if (canStart === null || canStart > decideByOnPlan || (linked !== null && linked > promised)) continue;
-          if (!protectedIntact(plan, trial, now, commitmentId)) continue;
+          if (!protectedIntact(plan, trial, now, commitmentId, { before: fc, after: tf })) continue;
           const ends = [...after.values()].map((x) => earliestFinish(free, x.resourceId, now, x.needMinutes));
           option.finish = later(ends.reduce(later, null), linked) ?? promised;
           options.push(option);
@@ -638,6 +668,7 @@ export function assess(plan: Plan, commitment: Commitment, now: string, windows 
       if (!profile) continue;
       for (const c of plan.input.resources) {
         if (c.id === p.resourceId || c.profile !== profile) continue;
+        if (only && (only.kind !== "share" || only.fromId !== p.resourceId || only.toId !== c.id)) continue;
         // What the helper can take: their free time before the date, less what this commitment already asks of them.
         const own = needOf.get(c.id) ?? 0;
         let left = Math.min(p.gapMinutes, freeBetween(free, c.id, now, promised) - own);
@@ -664,7 +695,7 @@ export function assess(plan: Plan, commitment: Commitment, now: string, windows 
         // The helper must be able to start on something by then; the engine and the protected commitments have the last word.
         const canStart = parts.map((x) => tf.result.tasks[x.taskId]?.start ?? null).filter((x): x is string => x !== null).sort()[0] ?? null;
         const linked = tf.result.tasks[commitment.taskId]?.finish ?? null;
-        if (canStart === null || canStart > decideByOnPlan || !protectedIntact(plan, trial, now, commitmentId)) continue;
+        if (canStart === null || canStart > decideByOnPlan || !protectedIntact(plan, trial, now, commitmentId, { before: fc, after: tf })) continue;
         const ends = people.map((x) => earliestFinish(free, x.resourceId, now, x.needMinutes + (x.resourceId === p.resourceId ? -minutes : x.resourceId === c.id ? minutes : 0)));
         if (!needOf.has(c.id)) ends.push(earliestFinish(free, c.id, now, minutes));
         if (ends.includes(null)) continue;
@@ -680,7 +711,7 @@ export function assess(plan: Plan, commitment: Commitment, now: string, windows 
   options.sort((a, b) => ((a.kind === "reassign" || a.kind === "share") && (b.kind === "reassign" || b.kind === "share") ? Number(a.started) - Number(b.started) || b.decideByOnPlan.localeCompare(a.decideByOnPlan) || a.minutes - b.minutes : 0));
   // Planning again around whoever is short: it keeps the date only when the work pushed back was not promised.
   const short = people.find((x) => x.gapMinutes > 0);
-  const again = short ? replan(plan, fc, short.resourceId, commitment, now) : null;
+  const again = short && !only ? replan(plan, fc, short.resourceId, commitment, now) : null;
   if (again?.keepsPromise) options.push(again);
   const canKeepPromise = options.length > 0;
   if (windows) verifyWindows(plan, commitment, now, options);
@@ -696,8 +727,8 @@ export function canPromise(plan: Plan, taskId: string, promised: string, now: st
 }
 
 /** Every commitment of the plan, in the order they were made. */
-export function assessAll(plan: Plan, now: string): Assessment[] {
-  return (plan.commitments ?? []).map((c) => assess(plan, c, now));
+export function assessAll(plan: Plan, now: string, windows = true): Assessment[] {
+  return (plan.commitments ?? []).map((c) => assess(plan, c, now, windows));
 }
 
 /** The end of the working day of the plan on a date: what "by Friday" means. A day off ends when a full day would. */
