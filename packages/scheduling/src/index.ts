@@ -10,5 +10,5 @@ export {
   validateCalendar,
 } from "./calendar.ts";
 export { distributeWork, effectiveIntervalsOn, modeCapacity, resourceIntervalsOn, validateMode } from "./capacity.ts";
-export { schedule } from "./schedule.ts";
+export { lagRule, schedule } from "./schedule.ts";
 export { chileHolidays, chileHolidayExceptions, easterSunday, juneSolsticeChile, type Holiday } from "./holidays-cl.ts";

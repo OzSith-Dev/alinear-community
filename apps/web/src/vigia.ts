@@ -20,7 +20,7 @@
  */
 
 import {
-  addDays, calendarIntervalsOn, intersectIntervals, resourceIntervalsOn, schedule, splitLocalDateTime, makeLocalDateTime,
+  addDays, calendarIntervalsOn, intersectIntervals, lagRule, normalizeIntervals, resourceIntervalsOn, subtractIntervals, schedule, splitLocalDateTime, makeLocalDateTime,
   type ScheduleInput, type ScheduleResult, type Task, type TimeInterval,
 } from "@alinear/scheduling";
 import { TENANT, calendarOf, markStart, rebalance, resequence, startKind, type Commitment, type Plan } from "./model.ts";
@@ -152,12 +152,36 @@ function dropFirst(ivs: TimeInterval[], minutes: number): TimeInterval[] {
   return out;
 }
 
-/** Free time once the tasks outside `scope` have their planned part of each day; with `only`, just those tasks do. */
+/** The first `minutes` of a day's working intervals from `from` (a minute of the day) on. */
+function takeFrom(ivs: TimeInterval[], from: number, minutes: number): TimeInterval[] {
+  const out: TimeInterval[] = [];
+  let left = minutes;
+  for (const iv of ivs) {
+    if (left <= 0) break;
+    const start = Math.max(iv.start, from);
+    if (start >= iv.end) continue;
+    const end = Math.min(iv.end, start + left);
+    out.push({ start, end });
+    left -= end - start;
+  }
+  return out;
+}
+
+/**
+ * Free time once the tasks outside `scope` have their planned part of each day; with `only`, just those tasks do.
+ * Each part sits where the engine lays it out: from the start of the assignment on its first day, from the start of
+ * the day on the others. Work booked twice over the same hours (the engine never levels) still takes its minutes, from
+ * the earliest hours left that day.
+ */
 function freeTime(plan: Plan, fc: Forecast, scope: Set<string>, now: string, only: Set<string> | null = null): Free {
-  const busy = new Map<string, number>();
+  const busy = new Map<string, Array<{ from: number; minutes: number }>>();
   for (const a of Object.values(fc.result.assignments)) {
     if (scope.has(a.taskId) || (only && !only.has(a.taskId))) continue;
-    for (const d of a.distribution) busy.set(`${a.resourceId}|${d.date}`, (busy.get(`${a.resourceId}|${d.date}`) ?? 0) + d.minutes);
+    const first = a.start ? splitLocalDateTime(a.start) : null;
+    for (const d of a.distribution) {
+      const key = `${a.resourceId}|${d.date}`;
+      (busy.get(key) ?? busy.set(key, []).get(key)!).push({ from: first && first.date === d.date ? first.minuteOfDay : 0, minutes: d.minutes });
+    }
   }
   const start = splitLocalDateTime(now);
   const cache = new Map<string, TimeInterval[]>();
@@ -169,10 +193,14 @@ function freeTime(plan: Plan, fc: Forecast, scope: Set<string>, now: string, onl
         if (date < start.date) ivs = [];
         else {
           const absences = plan.input.absences.filter((x) => x.resourceId === resourceId);
-          ivs = resourceIntervalsOn(calendarOf(plan, resourceId), absences, date);
-          // What is left of today starts now; the rest of the plan works first, as the engine lays the day out.
+          const day = resourceIntervalsOn(calendarOf(plan, resourceId), absences, date);
+          const parts = busy.get(key) ?? [];
+          const taken = normalizeIntervals(parts.flatMap((b) => takeFrom(day, b.from, b.minutes)));
+          const twice = parts.reduce((n, b) => n + b.minutes, 0) - total(taken);
+          ivs = subtractIntervals(day, taken);
+          // What is left of today starts now.
           if (date === start.date) ivs = intersectIntervals(ivs, [{ start: start.minuteOfDay, end: 1440 }]);
-          ivs = dropFirst(ivs, busy.get(key) ?? 0);
+          if (twice > 0) ivs = dropFirst(ivs, twice);
         }
         cache.set(key, ivs);
       }
@@ -326,20 +354,84 @@ export type Assessment =
 
 const later = (a: string | null, b: string | null): string | null => (a === null ? b : b === null ? a : a > b ? a : b);
 
-function loads(plan: Plan, fc: Forecast, leaves: string[], free: Free, now: string, promised: string, moved?: { taskId: string; fromId: string; toId: string }): Map<string, PersonLoad> {
-  const need = new Map<string, number>();
+/**
+ * The earliest moment each task of a set can start, when that is later than now: a start kept on it (a must or a
+ * flexible start: the forecast keeps both, and only a simulation that moves it frees the hours before it), or a link
+ * typed in the plan, finish to start or start to start, from a predecessor as forecast, with its delay applied by the
+ * engine's own rule. Links that touch a section count for each task under it, as in the engine. The links of the
+ * automatic order are left out, because a way out of Vigía may undo them; so are links that end on a finish.
+ */
+function startFloors(plan: Plan, fc: Forecast, leaves: string[], now: string): Map<string, string> {
+  const inSet = new Set(leaves);
+  const auto = new Set(plan.queue?.auto ?? []);
+  const out = new Map<string, string>();
+  const raise = (id: string, at: string | null | undefined): void => { if (at && at > now && at > (out.get(id) ?? "")) out.set(id, at); };
+  for (const t of plan.input.tasks) if (inSet.has(t.id)) raise(t.id, t.startNoEarlierThan);
+  const kids = new Map<string, string[]>();
+  for (const t of fc.input.tasks) if (t.parentId) (kids.get(t.parentId) ?? kids.set(t.parentId, []).get(t.parentId)!).push(t.id);
+  const leavesOf = (id: string): string[] => (kids.has(id) ? kids.get(id)!.flatMap(leavesOf) : [id]);
+  const lag = lagRule(fc.input);
+  for (const d of fc.input.dependencies) {
+    if (auto.has(d.id) || (d.type !== "FS" && d.type !== "SS")) continue;
+    const succ = leavesOf(d.successorId).filter((id) => inSet.has(id));
+    if (!succ.length) continue;
+    for (const p of leavesOf(d.predecessorId)) {
+      const at = d.type === "FS" ? fc.result.tasks[p]?.finish : fc.result.tasks[p]?.start;
+      if (!at) continue;
+      for (const id of succ) raise(id, lag(id, d.lagMinutes, at));
+    }
+  }
+  return out;
+}
+
+/** Work of one person that can start at `from` (now, or the floor of its task). */
+interface Batch { from: string; minutes: number }
+
+/** Every moment after which some of the work is still to come: now and each later floor. */
+const thresholds = (batches: Batch[], now: string): string[] => [...new Set([now, ...batches.map((b) => b.from)])].sort();
+
+/**
+ * What of the work a person can do by `to` with their free time, when each batch can only begin at its floor: the
+ * least, over every threshold T, of the free time from T on plus the work that could begin before T. Without floors
+ * it is their free time from now on, as before.
+ */
+function usableBy(free: Free, resourceId: string, batches: Batch[], now: string, to: string): number {
+  return Math.min(...thresholds(batches, now).map((at) => freeBetween(free, resourceId, at, to) + batches.filter((b) => b.from < at).reduce((n, b) => n + b.minutes, 0)));
+}
+
+/** When a person ends all of the batches with their free time: the latest, over every threshold, of ending what can only begin there. */
+function finishOf(free: Free, resourceId: string, batches: Batch[], now: string): string | null {
+  let out: string | null = now;
+  for (const at of thresholds(batches, now)) {
+    const end = earliestFinish(free, resourceId, at, batches.filter((b) => b.from >= at).reduce((n, b) => n + b.minutes, 0));
+    if (end === null) return null;
+    out = later(out, end);
+  }
+  return out;
+}
+
+/** The work of each person on a set of tasks, by floor. */
+function batchesOf(plan: Plan, fc: Forecast, leaves: string[], now: string, moved?: { taskId: string; fromId: string; toId: string }): Map<string, Batch[]> {
+  const floors = startFloors(plan, fc, leaves, now);
+  const out = new Map<string, Batch[]>();
   for (const id of leaves) {
     for (const a of plan.input.assignments) {
       if (a.taskId !== id) continue;
       const m = fc.shares.get(`${id}|${a.resourceId}`) ?? 0;
+      if (m <= 0) continue;
       const who = moved && moved.taskId === id && moved.fromId === a.resourceId ? moved.toId : a.resourceId;
-      need.set(who, (need.get(who) ?? 0) + m);
+      (out.get(who) ?? out.set(who, []).get(who)!).push({ from: floors.get(id) ?? now, minutes: m });
     }
   }
+  return out;
+}
+
+function loads(plan: Plan, fc: Forecast, leaves: string[], free: Free, now: string, promised: string, moved?: { taskId: string; fromId: string; toId: string }): Map<string, PersonLoad> {
   const out = new Map<string, PersonLoad>();
-  for (const [resourceId, needMinutes] of need) {
-    if (needMinutes <= 0) continue;
-    const freeMinutes = freeBetween(free, resourceId, now, promised);
+  for (const [resourceId, batches] of batchesOf(plan, fc, leaves, now, moved)) {
+    const needMinutes = batches.reduce((n, b) => n + b.minutes, 0);
+    // Hours before the work can start do not count for it.
+    const freeMinutes = usableBy(free, resourceId, batches, now, promised);
     out.set(resourceId, { resourceId, needMinutes, freeMinutes, gapMinutes: Math.max(0, needMinutes - freeMinutes) });
   }
   return out;
@@ -612,9 +704,15 @@ function assessAt(plan: Plan, commitment: Commitment, now: string, windows: bool
   const people = [...loads(plan, fc, openLeaves, free, now, promised).values()];
   const gapMinutes = people.reduce((n, p) => n + p.gapMinutes, 0);
   const linkedFinish = fc.result.tasks[commitment.taskId]?.finish ?? openLeaves.map((id) => fc.result.tasks[id]?.finish ?? null).reduce(later, null);
-  const byCapacity = people.map((p) => earliestFinish(free, p.resourceId, now, p.needMinutes));
+  const batches = batchesOf(plan, fc, openLeaves, now);
+  const byCapacity = people.map((p) => finishOf(free, p.resourceId, batches.get(p.resourceId) ?? [], now));
   const firstViable = byCapacity.includes(null) ? null : later(byCapacity.reduce(later, null), linkedFinish);
   const late = linkedFinish !== null && linkedFinish > promised;
+  /** When each person ends the commitment's work on a changed copy of the plan, with the free time left there. */
+  const endsOn = (trial: Plan, tf: Forecast): Array<string | null> => {
+    const there = freeTime(trial, tf, scope, now, ahead);
+    return [...batchesOf(trial, tf, openLeaves, now)].map(([r, work]) => finishOf(there, r, work, now));
+  };
   const protectedIds = (plan.commitments ?? []).filter((c) => c.protected && c.id !== commitmentId).map((c) => c.id);
 
   const base = { commitmentId, promised, needMinutes: people.reduce((n, p) => n + p.needMinutes, 0), freeMinutes: people.reduce((n, p) => n + p.freeMinutes, 0), gapMinutes, people, linkedFinish, firstViable, protectedIds };
@@ -651,7 +749,11 @@ function assessAt(plan: Plan, commitment: Commitment, now: string, windows: bool
           const linked = tf.result.tasks[commitment.taskId]?.finish ?? null;
           if (canStart === null || canStart > decideByOnPlan || (linked !== null && linked > promised)) continue;
           if (!protectedIntact(plan, trial, now, commitmentId, { before: fc, after: tf })) continue;
-          const ends = [...after.values()].map((x) => earliestFinish(free, x.resourceId, now, x.needMinutes));
+          // Read again on the plan as handed over: its links (and their delays, on whatever calendar the engine
+          // measures them) say when each part can start there, and the work it moves elsewhere (another project
+          // that follows the task) takes the hours where it lands. The card shows that plan, or nothing.
+          const ends = endsOn(trial, tf);
+          if (ends.includes(null) || ends.some((x) => x! > promised)) continue;
           option.finish = later(ends.reduce(later, null), linked) ?? promised;
           options.push(option);
         }
@@ -698,8 +800,8 @@ function assessAt(plan: Plan, commitment: Commitment, now: string, windows: bool
         const canStart = parts.map((x) => tf.result.tasks[x.taskId]?.start ?? null).filter((x): x is string => x !== null).sort()[0] ?? null;
         const linked = tf.result.tasks[commitment.taskId]?.finish ?? null;
         if (canStart === null || canStart > decideByOnPlan || !protectedIntact(plan, trial, now, commitmentId, { before: fc, after: tf })) continue;
-        const ends = people.map((x) => earliestFinish(free, x.resourceId, now, x.needMinutes + (x.resourceId === p.resourceId ? -minutes : x.resourceId === c.id ? minutes : 0)));
-        if (!needOf.has(c.id)) ends.push(earliestFinish(free, c.id, now, minutes));
+        // Everyone's work as shared, each part no earlier than its task can start, on the plan as shared.
+        const ends = endsOn(trial, tf);
         if (ends.includes(null)) continue;
         option.finish = later(ends.reduce(later, null), linked) ?? promised;
         if (option.finish > promised) option.keepsPromise = false;

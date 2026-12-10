@@ -66,6 +66,32 @@ protected dates and the lead's approval work as before.
 - **The click reads the clock** (`e2e/vigia-clock.e2e.ts`): an option worked out at 09:00:50 and clicked at 09:01:01,
   before the screen is redrawn, is refused and the plan is not changed; the same click at 09:00:59 applies it.
 
+## Patch: hours before the work can start (10 Dec 2026)
+
+Found while comparing the two versions of phase 2: free time was counted from `now` even for work that could only
+start later, so a person with hours to spare early in the week read as having room for work that could only begin on
+Thursday afternoon. In the smallest case the card read "on time" for a date that did not fit.
+
+- **Floors.** Each task of a commitment gets the earliest moment it can start (`startFloors` in
+  `apps/web/src/vigia.ts`): a start kept on it, must or flexible (the forecast keeps both; only a simulation that
+  moves a flexible start frees the hours before it), and every finish-to-start or start-to-start link from a
+  predecessor as forecast, with the delay applied by the engine's own rule (`lagRule` in `@alinear/scheduling`: working
+  minutes on the project's hours, or the first person's when the project has none; negative delays in clock minutes).
+  A link to a section counts for every task under it, as in the engine. Links of the automatic order are not floors.
+- **Capacity.** A person's work is grouped by floor. For every floor T, the work that cannot begin before T must fit
+  in their free time from T to the promised date; the gap is the largest shortfall. The first date that fits, and the
+  end of handing over and sharing, walk the batches the same way.
+- **Hand-overs and shares are read on the plan as changed.** «Keeps the date» and the end shown come from the copy
+  with the option applied: its links and delays, and the free time left there, including work of another project that
+  the change drags along (VS-14). Protected commitments must still read the same, as before.
+- **Wording.** A gap says "although the schedule still shows it on time" only while the end by the links is within the
+  promised date; when it is already later, the card says so and gives that date.
+- **Other work in the day.** Work of other projects now takes the hours where the engine lays it out (from its start
+  on its first day), not the first hours of the day. Work booked twice over the same hours still takes its minutes.
+- **Not part of this patch:** finish-to-finish and start-to-finish links do not enter the capacity check. They
+  constrain when a task ends, not when it can begin; the dates by the links still honour them, as before.
+- **Tests:** `apps/web/src/vigia-start.test.ts` (VS-01 to VS-14), `e2e/vigia-gap.e2e.ts`, Q-05 of the queue and the known rescue unchanged.
+
 ## Tests
 
 `apps/web/src/vigia-audit.test.ts`: 17 cases, one group per finding plus Beto and the expired option;

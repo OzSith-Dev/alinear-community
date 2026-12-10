@@ -361,6 +361,29 @@ function applyLag(ctx: Ctx, task: Task, dep: LeafDependency, anchor: LocalDateTi
   return anchor;
 }
 
+/**
+ * La regla de los desfases, fuera del motor: devuelve una función que mueve `anchor` según el desfase de un vínculo
+ * hacia la tarea `successorId`, igual que al programar (laborables con el calendario del proyecto o del primer
+ * recurso de la sucesora; negativos en minutos corridos). Null si la tarea no está o no hay capacidad.
+ */
+export function lagRule(input: ScheduleInput): (successorId: string, lagMinutes: number, anchor: LocalDateTime) => LocalDateTime | null {
+  const ctx = {
+    input,
+    calendars: indexBy(input.calendars),
+    resources: indexBy(input.resources),
+    projects: indexBy(input.projects),
+    tasks: indexBy(input.tasks),
+    assignmentsByTask: groupBy(input.assignments, (a) => a.taskId),
+    warnings: [] as EngineWarning[],
+    maxLookaheadDays: input.options?.maxLookaheadDays ?? DEFAULT_LOOKAHEAD_DAYS,
+  } as unknown as Ctx;
+  return (successorId, lagMinutes, anchor) => {
+    const task = ctx.tasks.get(successorId);
+    if (!task) return null;
+    return applyLag(ctx, task, { dependencyId: "", predecessorId: "", successorId, type: "FS", lagMinutes }, anchor);
+  };
+}
+
 /** Diferencia en minutos corridos entre dos fechas locales (b − a). */
 function elapsedBetween(a: LocalDateTime, b: LocalDateTime): number {
   return Math.round((Date.parse(`${b}:00Z`) - Date.parse(`${a}:00Z`)) / 60_000);
