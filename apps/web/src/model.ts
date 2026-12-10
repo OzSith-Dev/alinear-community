@@ -53,9 +53,25 @@ export interface Plan {
   contacts?: Record<string, string>;
   /** Part-time people, by resource id. */
   capacity?: Record<string, PersonCapacity>;
+  /** Dates promised to someone, watched by Vigía (see vigia.ts). */
+  commitments?: Commitment[];
+  /** Hours still to do on a task as estimated by a person on a date, by task id. Never derived from logged hours. */
+  remaining?: Record<string, RemainingEstimate>;
   /** Counter for new ids. */
   seq: number;
 }
+
+/** A date promised for a task, a section or a milestone. `promised` is a local date-time of the plan. */
+export interface Commitment {
+  id: string;
+  name: string;
+  taskId: string;
+  promised: string;
+  /** A protected commitment is never moved by an option proposed for another one. */
+  protected: boolean;
+}
+
+export interface RemainingEstimate { minutes: number; asOf: string }
 
 export const DEFAULT_SETTINGS: WorkSettings = { dayStart: 9 * 60, dayEnd: 18 * 60, breakStart: 13 * 60, breakEnd: 14 * 60, fridayEnd: 16 * 60, holidays: "CL" };
 

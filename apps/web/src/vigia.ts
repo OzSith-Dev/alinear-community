@@ -1,0 +1,397 @@
+/**
+ * Vigía: can a promised date still be kept, and until when is there a way out?
+ *
+ * Everything here is pure and works on copies. It reuses the scheduling engine for what the engine knows (calendars,
+ * absences, dependencies, where the rest of the plan sits day by day) and adds the one thing the engine never does on
+ * its own: adding up, person by person, the hours still to do before a date against the hours that person really has
+ * free before it. The engine reports over-allocation and never levels; Vigía does not level either. It measures the
+ * gap, tries the options on a copy and says until when each one works. The lead decides.
+ *
+ * Rules that always hold, so no option can break them:
+ *  - no overtime: capacity is the working calendar of each person, minus absences;
+ *  - nothing else moves: the rest of the plan (every task outside the commitment) stays where it is planned, which
+ *    is what keeps a protected commitment intact; `protectedIntact` proves it for a simulated option;
+ *  - a protected commitment has first call on its people: when it is the one assessed, only the work of other
+ *    protected commitments counts as taken. Everything else waits for it, not the other way round.
+ *
+ * Limits of this first version, stated rather than hidden: the capacity check treats the tasks of a commitment as
+ * work the assigned person can do in any order inside the window (dependencies are checked separately, with the
+ * engine), and the rest of a person's day is taken from the start of the day, as the engine distributes it.
+ */
+
+import {
+  addDays, intersectIntervals, resourceIntervalsOn, schedule, splitLocalDateTime, makeLocalDateTime,
+  type ScheduleInput, type ScheduleResult, type Task, type TimeInterval,
+} from "@alinear/scheduling";
+import { calendarOf, type Commitment, type Plan } from "./model.ts";
+
+// ------------------------------------------------------------------ what is left to do
+
+/**
+ * Hours still to do on a task, or null when nobody can tell reliably:
+ *  - an estimate given by a person counts while no hours were logged after it;
+ *  - without an estimate, an untouched task still has all its hours and a task at 100 % has none;
+ *  - anything else (started, no estimate; or hours logged after the estimate) needs an update.
+ * Logged hours are never subtracted from the plan to guess what is left.
+ */
+export function remainingOf(plan: Plan, task: Task): number | null {
+  if (task.kind !== "task") return 0;
+  const est = plan.remaining?.[task.id];
+  const lastEntry = (plan.timeLog ?? []).filter((e) => e.taskId === task.id).reduce<string | null>((m, e) => (m === null || e.date > m ? e.date : m), null);
+  if (est) return lastEntry !== null && lastEntry > est.asOf ? null : Math.max(0, Math.round(est.minutes));
+  const pct = task.percentComplete ?? 0;
+  if (pct >= 100) return 0;
+  if (pct === 0 && lastEntry === null) return task.workMinutes;
+  return null;
+}
+
+export interface Forecast {
+  /** The plan from `now` on: only what is left, never earlier than now nor than where it was planned. */
+  input: ScheduleInput;
+  result: ScheduleResult;
+  /** Minutes left by task id (leaf tasks still open). */
+  remaining: Map<string, number>;
+  /** Minutes left of each person on each task: `${taskId}|${resourceId}`. */
+  shares: Map<string, number>;
+  /** Tasks whose remaining hours are a guess because they need an update. */
+  stale: Set<string>;
+}
+
+/** Shares `minutes` between the people of a task in the proportion of their planned hours, in whole minutes. */
+function split(minutes: number, weights: number[]): number[] {
+  const total = weights.reduce((n, w) => n + w, 0);
+  const out = weights.map((w) => (total > 0 ? Math.floor((minutes * w) / total) : Math.floor(minutes / weights.length)));
+  if (out.length) out[0]! += minutes - out.reduce((n, w) => n + w, 0);
+  return out;
+}
+
+/** Builds and schedules the plan as it stands at `now` (a local date-time), on a copy. */
+export function forecast(plan: Plan, now: string): Forecast {
+  const planned = schedule(plan.input);
+  const src = plan.input;
+  const remaining = new Map<string, number>();
+  const stale = new Set<string>();
+  for (const t of src.tasks) {
+    if (t.kind !== "task") continue;
+    let rem = remainingOf(plan, t);
+    if (rem === null) { stale.add(t.id); rem = Math.round((t.workMinutes * (100 - (t.percentComplete ?? 0))) / 100); }
+    if (rem > 0) remaining.set(t.id, rem);
+  }
+  // A section stays while something under it is still open; a milestone stays until it is marked as reached.
+  const children = new Map<string, Task[]>();
+  for (const t of src.tasks) if (t.parentId) (children.get(t.parentId) ?? children.set(t.parentId, []).get(t.parentId)!).push(t);
+  const open = (t: Task): boolean => (t.kind === "task" ? remaining.has(t.id) : t.kind === "milestone" ? (t.percentComplete ?? 0) < 100 : (children.get(t.id) ?? []).some(open));
+  const kept = new Set(src.tasks.filter(open).map((t) => t.id));
+
+  const shares = new Map<string, number>();
+  const tasks: Task[] = [];
+  const assignments: ScheduleInput["assignments"] = [];
+  for (const t of src.tasks) {
+    if (!kept.has(t.id)) continue;
+    if (t.kind !== "task") { tasks.push({ ...t }); continue; }
+    const { actualStart: _s, actualFinish: _f, ...rest } = t;
+    const was = planned.tasks[t.id]?.start ?? null;
+    const floor = [now, was, t.startNoEarlierThan].filter((x): x is string => !!x).sort().pop()!;
+    const rem = remaining.get(t.id)!;
+    tasks.push({ ...rest, workMinutes: rem, startNoEarlierThan: floor });
+    const mine = src.assignments.filter((a) => a.taskId === t.id);
+    split(rem, mine.map((a) => a.workMinutes)).forEach((m, i) => {
+      const a = mine[i]!;
+      shares.set(`${t.id}|${a.resourceId}`, (shares.get(`${t.id}|${a.resourceId}`) ?? 0) + m);
+      if (m > 0) assignments.push({ ...a, workMinutes: m });
+    });
+  }
+  const input: ScheduleInput = {
+    ...src, tasks, assignments,
+    dependencies: src.dependencies.filter((d) => kept.has(d.predecessorId) && kept.has(d.successorId)),
+  };
+  return { input, result: schedule(input), remaining, shares, stale };
+}
+
+// ------------------------------------------------------------------ scope of a commitment
+
+/**
+ * The leaf tasks a commitment answers for: the task itself, everything under a section, or, for a milestone, the
+ * tasks it waits for (followed back through the links).
+ */
+export function scopeLeaves(plan: Plan, taskId: string): string[] {
+  const byId = new Map(plan.input.tasks.map((t) => [t.id, t] as const));
+  const out = new Set<string>();
+  const seen = new Set<string>();
+  const visit = (id: string, back: boolean): void => {
+    if (seen.has(`${id}${back ? "<" : ""}`)) return;
+    seen.add(`${id}${back ? "<" : ""}`);
+    const t = byId.get(id);
+    if (!t) return;
+    if (t.kind === "task") out.add(id);
+    if (t.kind === "summary") for (const c of plan.input.tasks) if (c.parentId === id) visit(c.id, back);
+    if (t.kind === "milestone" || back) for (const d of plan.input.dependencies) if (d.successorId === id) visit(d.predecessorId, true);
+  };
+  visit(taskId, false);
+  return [...out];
+}
+
+// ------------------------------------------------------------------ free time of a person
+
+interface Free {
+  /** Free working intervals of a person on a date, after the rest of the plan took its part of the day. */
+  on: (resourceId: string, date: string) => TimeInterval[];
+}
+
+const total = (ivs: TimeInterval[]): number => ivs.reduce((n, iv) => n + iv.end - iv.start, 0);
+
+function dropFirst(ivs: TimeInterval[], minutes: number): TimeInterval[] {
+  const out: TimeInterval[] = [];
+  let left = minutes;
+  for (const iv of ivs) {
+    const len = iv.end - iv.start;
+    if (left >= len) { left -= len; continue; }
+    out.push({ start: iv.start + left, end: iv.end });
+    left = 0;
+  }
+  return out;
+}
+
+/** Free time once the tasks outside `scope` have their planned part of each day; with `only`, just those tasks do. */
+function freeTime(plan: Plan, fc: Forecast, scope: Set<string>, now: string, only: Set<string> | null = null): Free {
+  const busy = new Map<string, number>();
+  for (const a of Object.values(fc.result.assignments)) {
+    if (scope.has(a.taskId) || (only && !only.has(a.taskId))) continue;
+    for (const d of a.distribution) busy.set(`${a.resourceId}|${d.date}`, (busy.get(`${a.resourceId}|${d.date}`) ?? 0) + d.minutes);
+  }
+  const start = splitLocalDateTime(now);
+  const cache = new Map<string, TimeInterval[]>();
+  return {
+    on: (resourceId, date) => {
+      const key = `${resourceId}|${date}`;
+      let ivs = cache.get(key);
+      if (!ivs) {
+        if (date < start.date) ivs = [];
+        else {
+          const absences = plan.input.absences.filter((x) => x.resourceId === resourceId);
+          ivs = resourceIntervalsOn(calendarOf(plan, resourceId), absences, date);
+          // What is left of today starts now; the rest of the plan works first, as the engine lays the day out.
+          if (date === start.date) ivs = intersectIntervals(ivs, [{ start: start.minuteOfDay, end: 1440 }]);
+          ivs = dropFirst(ivs, busy.get(key) ?? 0);
+        }
+        cache.set(key, ivs);
+      }
+      return ivs;
+    },
+  };
+}
+
+const clip = (ivs: TimeInterval[], date: string, from: { date: string; minuteOfDay: number }, to: { date: string; minuteOfDay: number }): TimeInterval[] => {
+  const lo = date === from.date ? from.minuteOfDay : 0;
+  const hi = date === to.date ? to.minuteOfDay : 1440;
+  return lo >= hi ? [] : intersectIntervals(ivs, [{ start: lo, end: hi }]);
+};
+
+function freeBetween(free: Free, resourceId: string, from: string, to: string): number {
+  const a = splitLocalDateTime(from), b = splitLocalDateTime(to);
+  let n = 0;
+  for (let d = a.date; d <= b.date; d = addDays(d, 1)) n += total(clip(free.on(resourceId, d), d, a, b));
+  return n;
+}
+
+const HORIZON_DAYS = 370;
+
+/** When a person finishes `minutes` of work using only their free time from `from` on. */
+function earliestFinish(free: Free, resourceId: string, from: string, minutes: number): string | null {
+  if (minutes <= 0) return from;
+  const a = splitLocalDateTime(from);
+  let left = minutes;
+  for (let d = a.date, i = 0; i < HORIZON_DAYS; d = addDays(d, 1), i++) {
+    for (const iv of clip(free.on(resourceId, d), d, a, { date: "9999-12-31", minuteOfDay: 1440 })) {
+      const len = iv.end - iv.start;
+      if (left <= len) return makeLocalDateTime(d, iv.start + left);
+      left -= len;
+    }
+  }
+  return null;
+}
+
+/** The last moment a person can start `minutes` of work and still end by `to`, using only their free time. */
+function latestStart(free: Free, resourceId: string, from: string, to: string, minutes: number): string | null {
+  const a = splitLocalDateTime(from), b = splitLocalDateTime(to);
+  let left = minutes;
+  for (let d = b.date; d >= a.date; d = addDays(d, -1)) {
+    const ivs = clip(free.on(resourceId, d), d, a, b);
+    for (let i = ivs.length - 1; i >= 0; i--) {
+      const iv = ivs[i]!;
+      const len = iv.end - iv.start;
+      if (left <= len) return makeLocalDateTime(d, iv.end - left);
+      left -= len;
+    }
+  }
+  return null;
+}
+
+// ------------------------------------------------------------------ assessment
+
+export interface PersonLoad { resourceId: string; needMinutes: number; freeMinutes: number; gapMinutes: number }
+
+export type Option =
+  /** Keep the plan as it is and tell the client the first date that works. */
+  | { kind: "accept_date"; finish: string; keepsPromise: false }
+  /** Hand one task over to a person who can do it and has the time. `decideBy` is the last moment it still works. */
+  | { kind: "reassign"; taskId: string; fromId: string; toId: string; minutes: number; started: boolean; decideBy: string; finish: string; keepsPromise: true };
+
+export type Assessment =
+  | { status: "done"; commitmentId: string }
+  | { status: "needs_update"; commitmentId: string; taskIds: string[] }
+  | {
+      status: "on_track" | "at_risk";
+      commitmentId: string;
+      promised: string;
+      needMinutes: number;
+      freeMinutes: number;
+      /** Hours that do not fit before the promised date, person by person. */
+      gapMinutes: number;
+      people: PersonLoad[];
+      /** Where the links alone put the end, before looking at who is free. */
+      linkedFinish: string | null;
+      /** First date that works without changing anything else. */
+      firstViable: string | null;
+      options: Option[];
+      /** False when no option keeps the promised date under the rules. */
+      canKeepPromise: boolean;
+      /** Protected commitments checked as untouched by every option offered. */
+      protectedIds: string[];
+    };
+
+const later = (a: string | null, b: string | null): string | null => (a === null ? b : b === null ? a : a > b ? a : b);
+
+function loads(plan: Plan, fc: Forecast, leaves: string[], free: Free, now: string, promised: string, moved?: { taskId: string; fromId: string; toId: string }): Map<string, PersonLoad> {
+  const need = new Map<string, number>();
+  for (const id of leaves) {
+    for (const a of plan.input.assignments) {
+      if (a.taskId !== id) continue;
+      const m = fc.shares.get(`${id}|${a.resourceId}`) ?? 0;
+      const who = moved && moved.taskId === id && moved.fromId === a.resourceId ? moved.toId : a.resourceId;
+      need.set(who, (need.get(who) ?? 0) + m);
+    }
+  }
+  const out = new Map<string, PersonLoad>();
+  for (const [resourceId, needMinutes] of need) {
+    if (needMinutes <= 0) continue;
+    const freeMinutes = freeBetween(free, resourceId, now, promised);
+    out.set(resourceId, { resourceId, needMinutes, freeMinutes, gapMinutes: Math.max(0, needMinutes - freeMinutes) });
+  }
+  return out;
+}
+
+/** The part of a forecast that belongs to a set of tasks, to compare before and after a simulated option. */
+function footprint(fc: Forecast, leaves: string[]): string {
+  const ids = new Set(leaves);
+  return JSON.stringify({
+    tasks: leaves.map((id) => [id, fc.result.tasks[id]?.start ?? null, fc.result.tasks[id]?.finish ?? null]),
+    work: Object.values(fc.result.assignments).filter((a) => ids.has(a.taskId)).map((a) => [a.taskId, a.resourceId, a.distribution]).sort(),
+  });
+}
+
+/** True when the forecast of every protected commitment (other than `exceptId`) is the same in both plans. */
+export function protectedIntact(before: Plan, after: Plan, now: string, exceptId?: string): boolean {
+  const a = forecast(before, now), b = forecast(after, now);
+  return (before.commitments ?? []).filter((c) => c.protected && c.id !== exceptId).every((c) => {
+    const leaves = scopeLeaves(before, c.taskId);
+    const still = (after.commitments ?? []).find((x) => x.id === c.id);
+    return !!still && still.promised === c.promised && footprint(a, leaves) === footprint(b, leaves);
+  });
+}
+
+/** Returns a copy of the plan with the option applied. The plan given is never changed. */
+export function applyOption(plan: Plan, commitmentId: string, option: Option): Plan {
+  const next = structuredClone(plan);
+  if (option.kind === "accept_date") {
+    const c = next.commitments?.find((x) => x.id === commitmentId);
+    if (c) c.promised = option.finish;
+  } else {
+    for (const a of next.input.assignments) if (a.taskId === option.taskId && a.resourceId === option.fromId) a.resourceId = option.toId;
+  }
+  return next;
+}
+
+/**
+ * Assesses one commitment at `now` (local date-time of the plan). The commitment does not have to be saved in the
+ * plan, which is how "can I promise this date?" is answered without touching anything.
+ */
+export function assess(plan: Plan, commitment: Commitment, now: string): Assessment {
+  const commitmentId = commitment.id;
+  const fc = forecast(plan, now);
+  const leaves = scopeLeaves(plan, commitment.taskId);
+  const openLeaves = leaves.filter((id) => fc.remaining.has(id));
+  const staleIds = leaves.filter((id) => fc.stale.has(id));
+  if (staleIds.length) return { status: "needs_update", commitmentId, taskIds: staleIds };
+  const target = plan.input.tasks.find((t) => t.id === commitment.taskId);
+  if (!openLeaves.length && !(target?.kind === "milestone" && (target.percentComplete ?? 0) < 100)) return { status: "done", commitmentId };
+
+  const promised = commitment.promised;
+  const scope = new Set(leaves);
+  // A protected commitment goes first: only other protected work is in its way.
+  const ahead = commitment.protected
+    ? new Set((plan.commitments ?? []).filter((c) => c.protected && c.id !== commitmentId).flatMap((c) => scopeLeaves(plan, c.taskId)))
+    : null;
+  const free = freeTime(plan, fc, scope, now, ahead);
+  const people = [...loads(plan, fc, openLeaves, free, now, promised).values()];
+  const gapMinutes = people.reduce((n, p) => n + p.gapMinutes, 0);
+  const linkedFinish = fc.result.tasks[commitment.taskId]?.finish ?? openLeaves.map((id) => fc.result.tasks[id]?.finish ?? null).reduce(later, null);
+  const byCapacity = people.map((p) => earliestFinish(free, p.resourceId, now, p.needMinutes));
+  const firstViable = byCapacity.includes(null) ? null : later(byCapacity.reduce(later, null), linkedFinish);
+  const late = linkedFinish !== null && linkedFinish > promised;
+  const protectedIds = (plan.commitments ?? []).filter((c) => c.protected && c.id !== commitmentId).map((c) => c.id);
+
+  const base = { commitmentId, promised, needMinutes: people.reduce((n, p) => n + p.needMinutes, 0), freeMinutes: people.reduce((n, p) => n + p.freeMinutes, 0), gapMinutes, people, linkedFinish, firstViable, protectedIds };
+  if (gapMinutes === 0 && !late) return { status: "on_track", ...base, options: [], canKeepPromise: true };
+
+  const options: Option[] = [];
+  const resources = new Map(plan.input.resources.map((r) => [r.id, r] as const));
+  if (gapMinutes > 0) {
+    for (const p of people.filter((x) => x.gapMinutes > 0)) {
+      const profile = resources.get(p.resourceId)?.profile;
+      if (!profile) continue;
+      for (const taskId of openLeaves) {
+        const minutes = fc.shares.get(`${taskId}|${p.resourceId}`) ?? 0;
+        if (minutes <= 0) continue;
+        const onTask = new Set(plan.input.assignments.filter((a) => a.taskId === taskId).map((a) => a.resourceId));
+        for (const c of plan.input.resources) {
+          // Apt: same profile. Available: checked below against their own free time.
+          if (c.id === p.resourceId || c.profile !== profile || onTask.has(c.id)) continue;
+          const moved = { taskId, fromId: p.resourceId, toId: c.id };
+          const after = loads(plan, fc, openLeaves, free, now, promised, moved);
+          if ([...after.values()].some((x) => x.gapMinutes > 0)) continue;
+          const taker = after.get(c.id)!;
+          const decideBy = latestStart(free, c.id, now, promised, taker.needMinutes);
+          if (decideBy === null) continue;
+          // The engine has the last word on the links: on a copy with the task handed over, it must be able to
+          // start by then, the commitment must end in time, and every protected commitment must read the same.
+          const option: Option = { kind: "reassign", ...moved, minutes, started: (plan.input.tasks.find((t) => t.id === taskId)?.percentComplete ?? 0) > 0 || (plan.timeLog ?? []).some((e) => e.taskId === taskId), decideBy, finish: promised, keepsPromise: true };
+          const trial = applyOption(plan, commitmentId, option);
+          const tf = forecast(trial, now);
+          const canStart = tf.result.tasks[taskId]?.start ?? null;
+          const linked = tf.result.tasks[commitment.taskId]?.finish ?? null;
+          if (canStart === null || canStart > decideBy || (linked !== null && linked > promised)) continue;
+          if (!protectedIntact(plan, trial, now, commitmentId)) continue;
+          const ends = [...after.values()].map((x) => earliestFinish(free, x.resourceId, now, x.needMinutes));
+          option.finish = later(ends.reduce(later, null), linked) ?? promised;
+          options.push(option);
+        }
+      }
+    }
+  }
+  // Untouched tasks first (nothing to hand over mid-way), then the option that leaves the most time to decide.
+  options.sort((a, b) => (a.kind === "reassign" && b.kind === "reassign" ? Number(a.started) - Number(b.started) || b.decideBy.localeCompare(a.decideBy) || a.minutes - b.minutes : 0));
+  const canKeepPromise = options.length > 0;
+  if (firstViable !== null) options.push({ kind: "accept_date", finish: firstViable, keepsPromise: false });
+  return { status: "at_risk", ...base, options, canKeepPromise };
+}
+
+/** "Can I promise this date?": the same assessment for a date that is not saved anywhere. */
+export function canPromise(plan: Plan, taskId: string, promised: string, now: string): Assessment {
+  return assess(plan, { id: "ask", name: "", taskId, promised, protected: false }, now);
+}
+
+/** Every commitment of the plan, in the order they were made. */
+export function assessAll(plan: Plan, now: string): Assessment[] {
+  return (plan.commitments ?? []).map((c) => assess(plan, c, now));
+}
