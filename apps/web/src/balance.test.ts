@@ -78,3 +78,22 @@ describe("somebody who is off on the days of a task is reported", () => {
     expect(issuesOf(plan, compute(plan).result, []).filter((i) => i.taskId === id)).toEqual([]);
   });
 });
+
+describe("a split made on purpose stays", () => {
+  it("B-05 hours that Vigía split between two people are not shared again, until the task is changed by hand", () => {
+    const plan = emptyPlan("Plan", "2027-01-11");
+    const ana = addPerson(plan, "Ana")!, beto = addPerson(plan, "Beto")!;
+    const p = plan.input.projects[0]!.id;
+    fill(plan, p, [{ name: "Delivery", hours: 8, people: "Ana, Beto" }]);
+    const id = plan.input.tasks.find((t) => t.name === "Delivery")!.id;
+    const part = (who: string) => plan.input.assignments.find((a) => a.taskId === id && a.resourceId === who)!;
+    part(ana).workMinutes = 420; part(beto).workMinutes = 60;
+    plan.keptSplit = [id];
+    expect(rebalance(plan)).toBe(false);
+    expect([part(ana).workMinutes, part(beto).workMinutes]).toEqual([420, 60]);
+    setWorkMinutes(plan, id, 600);                              // the lead changes the hours: the task is shared anew
+    expect(plan.keptSplit).toEqual([]);
+    rebalance(plan);
+    expect([part(ana).workMinutes, part(beto).workMinutes]).toEqual([300, 300]);
+  });
+});

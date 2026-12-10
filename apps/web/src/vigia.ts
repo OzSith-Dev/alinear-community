@@ -23,7 +23,7 @@ import {
   addDays, calendarIntervalsOn, intersectIntervals, resourceIntervalsOn, schedule, splitLocalDateTime, makeLocalDateTime,
   type ScheduleInput, type ScheduleResult, type Task, type TimeInterval,
 } from "@alinear/scheduling";
-import { TENANT, calendarOf, resequence, type Commitment, type Plan } from "./model.ts";
+import { TENANT, calendarOf, rebalance, resequence, type Commitment, type Plan } from "./model.ts";
 
 // ------------------------------------------------------------------ what is left to do
 
@@ -425,11 +425,13 @@ export function applyOption(plan: Plan, commitmentId: string, option: Option): P
       const fromLeft = planned > 0 ? (left * from.workMinutes) / planned : 0;
       const moved = Math.min(from.workMinutes - 1, Math.max(1, fromLeft > 0 ? Math.round((from.workMinutes * part.minutes) / fromLeft) : 0));
       from.workMinutes -= moved;
+      // This split is the way out itself: it stays as worked out, whoever is free.
+      next.keptSplit = [...new Set([...(next.keptSplit ?? []), part.taskId])];
       next.input.assignments.push({ id: `a${next.seq++}`, tenantId: TENANT, taskId: part.taskId, resourceId: option.toId, workMinutes: moved, mode: { ...from.mode } });
     }
   }
   // Work that changed hands leaves one person's row of tasks and joins the other's: it can now run next to it.
-  if (option.kind === "reassign" || option.kind === "share") resequence(next);
+  if (option.kind === "reassign" || option.kind === "share") { resequence(next); rebalance(next); }
   return next;
 }
 
@@ -603,6 +605,7 @@ export function approveOption(plan: Plan, commitmentId: string, option: Option, 
   plan.input.assignments = next.input.assignments;
   plan.input.dependencies = next.input.dependencies;
   if (next.queue) plan.queue = next.queue;
+  if (next.keptSplit) plan.keptSplit = next.keptSplit;
   plan.input.tasks = next.input.tasks;
   plan.seq = next.seq;
   if (next.commitments) plan.commitments = next.commitments;

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronLeft, Eye, FileSpreadsheet, Redo2, TriangleAlert, Undo2, Compass, History, Zap } from "lucide-react";
+import { LayoutGrid, Eye, FileSpreadsheet, Redo2, TriangleAlert, Undo2, Compass, History, Zap } from "lucide-react";
 import { addEvent, markAlertsSeen, syncAlerts, cloudEnabled, createMemberLink, currentUser, listMemberLinks, loadPlan, mailAvailable, sendNotices, loadShared, removeMemberLink, savePlan, setSharing, signOut, type CloudUser } from "./cloud.ts";
 import { downloadPlan } from "./export.ts";
 import { describeSave, pushLocalHistory } from "./history.ts";
@@ -344,7 +344,7 @@ function Workspace({ initial, cloud, user, readOnly = false, startTab = "plan", 
       <header className="top">
         <Brand />
         <span className="top-sep" aria-hidden="true" />
-        {user && <button type="button" className="icon-btn back" title={t("backToPlans")} aria-label={t("backToPlans")} onClick={back}><ChevronLeft size={18} /></button>}
+        {user && <button type="button" className="icon-btn back" title={t("backToPlans")} aria-label={t("backToPlans")} onClick={back}><LayoutGrid size={17} /></button>}
         {readOnly ? <span className="plan-name" title={plan.name}>{plan.name}</span>
           : <EditableName className="plan-name" value={plan.name} label={t("renamePlan")} onCommit={(name) => store.apply((d) => { d.name = name; })} />}
         <span className="top-sep" aria-hidden="true" />
