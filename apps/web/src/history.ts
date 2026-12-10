@@ -14,7 +14,7 @@ export type ChangeKind =
   | "project_added" | "project_removed" | "project_renamed" | "project_start"
   | "task_added" | "task_removed" | "task_renamed" | "task_hours" | "task_progress" | "task_people" | "task_after"
   | "task_moved" | "task_milestone" | "task_dates" | "tasks_reordered"
-  | "person_added" | "person_removed" | "person_renamed" | "person_capacity" | "person_email"
+  | "person_added" | "person_removed" | "person_renamed" | "person_capacity" | "person_email" | "person_profile" | "reserve_set"
   | "absence_added" | "absence_removed"
   | "time_logged" | "time_removed"
   | "settings" | "baseline_set" | "baseline_cleared"
@@ -100,7 +100,12 @@ export function diffPlans(a: Plan, b: Plan): Change[] {
     const old = ra.get(r.id);
     if (!old) { add("person_added", r.name); continue; }
     if (old.name !== r.name) add("person_renamed", r.name, old.name, r.name);
-    if (JSON.stringify(a.capacity?.[r.id] ?? null) !== JSON.stringify(b.capacity?.[r.id] ?? null)) add("person_capacity", r.name);
+    if (JSON.stringify([a.capacity?.[r.id] ?? null, a.schedules?.[r.id] ?? null]) !== JSON.stringify([b.capacity?.[r.id] ?? null, b.schedules?.[r.id] ?? null])) add("person_capacity", r.name);
+    if ((old.profile ?? "") !== (r.profile ?? "")) add("person_profile", r.name, a.profiles?.find((f) => f.id === old.profile)?.name ?? "", b.profiles?.find((f) => f.id === r.profile)?.name ?? "");
+    for (const p of b.input.projects) {
+      const before = a.reserves?.[p.id]?.[r.id] ?? 0, after = b.reserves?.[p.id]?.[r.id] ?? 0;
+      if (before !== after) add("reserve_set", `${r.name} · ${p.name}`, before ? hoursText(before) : "", after ? hoursText(after) : "");
+    }
     // The address itself is not copied into the history.
     if ((a.contacts?.[r.id] ?? "") !== (b.contacts?.[r.id] ?? "")) add("person_email", r.name);
   }
@@ -126,7 +131,7 @@ export function diffPlans(a: Plan, b: Plan): Change[] {
     if (tb.has(id) && (!old || old.minutes !== est.minutes)) add("remaining_set", tb.get(id)!.name, old ? hoursText(old.minutes) : "", hoursText(est.minutes));
   }
 
-  if (JSON.stringify(a.settings) !== JSON.stringify(b.settings)) add("settings", "");
+  if (JSON.stringify([a.settings, a.shifts ?? [], a.profiles ?? []]) !== JSON.stringify([b.settings, b.shifts ?? [], b.profiles ?? []])) add("settings", "");
   if (JSON.stringify(a.baseline ?? null) !== JSON.stringify(b.baseline ?? null)) {
     if (b.baseline) add("baseline_set", "", undefined, b.baseline.takenOn); else add("baseline_cleared", "");
   }

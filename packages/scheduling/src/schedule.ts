@@ -312,7 +312,7 @@ function projectCalendarOf(ctx: Ctx, project: Project): Calendar | undefined {
 function effectiveFn(ctx: Ctx, resource: Resource, project: Project): (date: LocalDate) => TimeInterval[] {
   const rc = ctx.calendars.get(resource.calendarId);
   if (!rc) return () => [];
-  const pc = projectCalendarOf(ctx, project);
+  const pc = resource.ownHours ? undefined : projectCalendarOf(ctx, project);
   const abs = ctx.absencesByResource.get(resource.id) ?? [];
   const cache = new Map<string, TimeInterval[]>();
   return (date) => {
@@ -520,7 +520,7 @@ function scheduleLeaf(
     const byKind = { internal: 0, external: 0 };
     for (const a of assignments) {
       const resource = ctx.resources.get(a.resourceId) as Resource;
-      const cal = pc ?? ctx.calendars.get(resource.calendarId);
+      const cal = (resource.ownHours ? undefined : pc) ?? ctx.calendars.get(resource.calendarId);
       const weights = days.map((d) => windowOn(cal, d));
       const total = weights.reduce((x, y) => x + y, 0);
       const eff = effectiveFn(ctx, resource, project);
@@ -724,7 +724,7 @@ function detectAbsenceImpact(ctx: Ctx, assignmentsOut: Record<string, Assignment
     const resource = ctx.resources.get(as.resourceId) as Resource;
     const cal = ctx.calendars.get(resource.calendarId) as Calendar;
     const project = ctx.projects.get(as.projectId) as Project;
-    const pc = projectCalendarOf(ctx, project);
+    const pc = resource.ownHours ? undefined : projectCalendarOf(ctx, project);
     const startDate = as.start.slice(0, 10);
     const finishDate = as.finish.slice(0, 10);
     for (let date = startDate; compareLocal(date, finishDate) <= 0; date = addDays(date, 1)) {

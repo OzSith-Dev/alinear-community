@@ -6,6 +6,7 @@ import { samplePlan } from "../sample.ts";
 import type { PlanStore } from "../store.ts";
 import { todayLocal } from "../timeline.ts";
 import { Cell } from "./PlanView.tsx";
+import { PeopleView, type Access } from "./PeopleView.tsx";
 
 const toTime = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
 const toMinutes = (v: string) => { const [h, m] = v.split(":").map(Number); return Number.isFinite(h) && Number.isFinite(m) ? h! * 60 + m! : null; };
@@ -17,7 +18,7 @@ function valid(s: WorkSettings): boolean {
 
 export interface Sharing { available: boolean; token: string | null; set: (on: boolean) => Promise<void> }
 
-export function SettingsView({ store, t, lang, onLang, share }: { store: PlanStore; t: T; lang: Lang; onLang: (l: Lang) => void; share: Sharing }) {
+export function SettingsView({ store, t, lang, onLang, share, access }: { store: PlanStore; t: T; lang: Lang; onLang: (l: Lang) => void; share: Sharing; access: Access }) {
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
   const link = share.token ? `${window.location.origin}/?share=${share.token}` : "";
@@ -35,7 +36,7 @@ export function SettingsView({ store, t, lang, onLang, share }: { store: PlanSto
   );
 
   return (
-    <div className="page narrow">
+    <div className="page narrow settings">
       <h2>{t("planSection")}</h2>
       <div className="form-row">
         <label className="field col grow">{t("planName")}
@@ -59,6 +60,8 @@ export function SettingsView({ store, t, lang, onLang, share }: { store: PlanSto
           </select>
         </label>
       </div>
+
+      <PeopleView store={store} t={t} lang={lang} access={access} />
 
       <h2>{t("shareTitle")}</h2>
       {!share.available ? <p className="lead">{t("shareLocal")}</p> : (

@@ -20,6 +20,8 @@ export interface Resource {
   /** Perfil para sugerir sustitutos: 'analista_programador', 'qa', ... */
   profile?: string;
   calendarId: string;
+  /** Trabaja por su propio horario aunque quede fuera de la ventana del proyecto (turnos, fines de semana). */
+  ownHours?: boolean;
   /** Tarifa por hora (entero en moneda de la empresa). Metadato para costos; el motor no lo usa. */
   hourlyRate?: number;
 }

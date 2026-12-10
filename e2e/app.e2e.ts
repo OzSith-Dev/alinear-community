@@ -89,16 +89,49 @@ test("dragging from the end of a bar to another bar makes the second task wait",
   await expect(to.locator(".c-after input")).toHaveValue(fromNumber);
 });
 
-test("a part-time person has fewer hours in the team load", async ({ page }) => {
+test("a person's hours are set day by day, with a night shift, and undo puts them back", async ({ page }) => {
   await openSample(page);
-  await page.getByRole("button", { name: "Team", exact: true }).click();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const add = page.locator("form.form-row").filter({ hasText: "Add shift" });
+  await add.getByLabel("Shift").fill("Night");
+  await add.getByLabel("From").fill("22:00");
+  await add.getByLabel("To").fill("06:00");
+  await add.getByRole("button", { name: "Add shift" }).click();
+  await expect(page.locator("table.maint tbody tr").first()).toContainText("8 h");
   const card = page.locator(".card").first();
-  await card.getByLabel("Hours per day").fill("4");
-  await card.getByLabel("Hours per day").press("Enter");
-  await card.locator(".seg.days button").nth(4).click();
-  await expect(card.locator(".seg.days button.on")).toHaveCount(4);
-  await page.getByRole("button", { name: "Undo" }).click();
-  await expect(card.locator(".seg.days button.on")).toHaveCount(5);
+  await expect(card.locator(".sched-sum")).toContainText("38 h a week");
+  await card.getByRole("button", { name: "Edit hours" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Friday", { exact: true }).uncheck();
+  await expect(dialog.locator("tfoot")).toContainText("32 h");
+  await dialog.getByLabel("Monday: Timetable").selectOption({ label: "Night" });
+  await expect(dialog.locator("tbody tr").first()).toContainText("22:00–06:00 +1");
+  // A Saturday morning, outside the plan's week.
+  await dialog.getByLabel("Saturday", { exact: true }).check();
+  await expect(dialog.locator("tbody tr").nth(5).locator("select")).toHaveValue("custom");
+  await dialog.locator(".modal-foot .btn.primary").click();
+  await expect(card.locator(".sched-sum")).toContainText("Sat");
+  for (let i = 0; i < 3; i++) await page.getByRole("button", { name: "Undo" }).click();
+  await expect(card.locator(".sched-sum")).toContainText("38 h a week");
+});
+
+test("the team is made in Settings and given hours a day in the project", async ({ page }) => {
+  await openSample(page);
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByLabel("New profile").fill("Developer");
+  await page.getByRole("button", { name: "Add profile" }).click();
+  await page.locator(".card").first().getByLabel("Profile", { exact: true }).selectOption({ label: "Developer" });
+  await page.getByRole("button", { name: "Team", exact: true }).click();
+  await expect(page.locator(".page h2").first()).toHaveText("Team assignment in the project");
+  const row = page.locator("table.assign tbody tr").first();
+  await expect(row).toContainText("Developer");
+  await row.locator("input").fill("1");
+  await row.locator("input").press("Enter");
+  await expect(row).toContainText("over what was set aside");
+  await expect(page.locator(".profile-sum")).toContainText("Developer");
+  await expect(page.locator(".profile-sum")).toContainText("1 h a day set aside");
+  await page.getByRole("button", { name: "People and profiles" }).click();
+  await expect(page.locator(".card").first()).toBeVisible();
 });
 
 test("the app fits a phone without sideways scrolling of the page", async ({ page }) => {
@@ -115,7 +148,7 @@ test("the app fits a phone without sideways scrolling of the page", async ({ pag
 
 test("the team keeps emails and reasons for time off, and progress lists each person's tasks", async ({ page }) => {
   await openSample(page);
-  await page.getByRole("button", { name: "Team", exact: true }).click();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
   const card = page.locator(".card").first();
   await expect(card.getByRole("button", { name: "Notify" })).toBeDisabled();
   await card.getByLabel("Email").fill("not an address");

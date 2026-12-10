@@ -8,13 +8,17 @@
 
 import {
   addDays, chileHolidayExceptions, isLocalDate, schedule,
-  type Assignment, type Calendar, type Conflict, type ScheduleInput, type ScheduleResult, type Task, type TimeInterval,
+  type Assignment, type Calendar, type Conflict, type ScheduleInput, type ScheduleResult, type Task, type TimeInterval, type Weekday,
 } from "@alinear/scheduling";
 
 export const MAX_PROJECTS = 3;
 export const MAX_TASKS = 200;
 export const MAX_PEOPLE = 20;
 export const MAX_TIME_ENTRIES = 1000;
+export const MAX_SHIFTS = 12;
+export const MAX_PROFILES = 20;
+/** Stretches of work in one day (a split day has two, or three with a second pause). */
+export const MAX_RANGES = 3;
 export const TENANT = "plan";
 export const CALENDAR_ID = "cal";
 
@@ -37,6 +41,26 @@ export interface TimeEntry { id: string; date: string; taskId: string; resourceI
 /** Own working days (ISO weekdays inside the plan's week) and hours per day of one person; absent = the full week. */
 export interface PersonCapacity { days: number[]; minutesPerDay: number | null }
 
+/** A stretch of working time counted from the day's midnight. An end past 1440 runs into the next day (night shifts). */
+export interface Range { start: number; end: number }
+
+/** A named timetable for one day, kept with the plan and given to people day by day. */
+export interface Shift { id: string; name: string; ranges: Range[] }
+
+/** What a person does on one weekday: the plan's hours (PLAN_HOURS), a shift (its id) or their own ranges. */
+export type DayRule = string | Range[];
+export const PLAN_HOURS = "plan";
+
+/** A person's own week, by ISO weekday. A weekday left out is a day off. */
+export interface PersonSchedule {
+  days: Partial<Record<Weekday, DayRule>>;
+  /** Works on public holidays too (rotating shifts). */
+  holidays?: boolean;
+}
+
+/** A role in the team ("QA analyst"), to say what each person is in the plan for. */
+export interface Profile { id: string; name: string }
+
 /** A snapshot of the dates of every scheduled task on the day it was taken. */
 export interface Baseline { takenOn: string; tasks: Record<string, { start: string; finish: string }> }
 
@@ -51,8 +75,16 @@ export interface Plan {
   timeLog?: TimeEntry[];
   /** Email of each person, by resource id, to write to them. Never sent to visitors of a shared or personal link. */
   contacts?: Record<string, string>;
-  /** Part-time people, by resource id. */
+  /** Part-time people, by resource id. Written by earlier versions; `schedules` replaces it person by person. */
   capacity?: Record<string, PersonCapacity>;
+  /** Timetables that can be given to people. */
+  shifts?: Shift[];
+  /** People who do not simply follow the plan's week, by resource id. */
+  schedules?: Record<string, PersonSchedule>;
+  /** Roles of the team; a person's role is `Resource.profile`. */
+  profiles?: Profile[];
+  /** Hours a day (in minutes) set aside for a project, by project id and resource id. */
+  reserves?: Record<string, Record<string, number>>;
   /** Dates promised to someone, watched by Vigía (see vigia.ts). */
   commitments?: Commitment[];
   /** Hours still to do on a task as estimated by a person on a date, by task id. Never derived from logged hours. */
@@ -115,6 +147,26 @@ export function syncCalendars(plan: Plan): void {
   const base = buildCalendar(plan.settings, year);
   const out: Calendar[] = [base];
   for (const r of plan.input.resources) {
+    const own = plan.schedules?.[r.id];
+    if (own) {
+      const week: Record<number, TimeInterval[]> = {};
+      const put = (d: number, start: number, end: number) => { if (end > start) (week[d] ??= []).push({ start, end }); };
+      for (const d of WEEK) {
+        for (const g of resolveRule(plan, base, d, own.days[d])) {
+          put(d, g.start, Math.min(g.end, DAY));
+          // The part after midnight belongs to the next day.
+          if (g.end > DAY) put(d === 7 ? 1 : d + 1, 0, g.end - DAY);
+        }
+      }
+      const weekDays: Calendar["weekDays"] = {};
+      for (const d of WEEK) if (week[d]?.length) (weekDays as Record<number, TimeInterval[]>)[d] = merge(week[d]!);
+      r.calendarId = personCalendarId(r.id);
+      // Own hours count even outside the plan's week, so the project's window must not cut them.
+      r.ownHours = true;
+      out.push({ ...base, id: r.calendarId, name: r.name, weekDays, exceptions: own.holidays ? [] : base.exceptions });
+      continue;
+    }
+    delete r.ownHours;
     const c = plan.capacity?.[r.id];
     if (!c) { r.calendarId = CALENDAR_ID; continue; }
     const weekDays: Calendar["weekDays"] = {};
@@ -126,6 +178,214 @@ export function syncCalendars(plan: Plan): void {
     out.push({ ...base, id: r.calendarId, name: r.name, weekDays });
   }
   plan.input.calendars = out;
+}
+
+// ------------------------------------------------------------------ own hours and shifts
+
+const DAY = 24 * 60;
+export const WEEK: Weekday[] = [1, 2, 3, 4, 5, 6, 7];
+
+const merge = (ivs: TimeInterval[]): TimeInterval[] => {
+  const out: TimeInterval[] = [];
+  for (const iv of [...ivs].sort((a, b) => a.start - b.start)) {
+    const last = out[out.length - 1];
+    if (last && iv.start <= last.end) last.end = Math.max(last.end, iv.end); else out.push({ start: iv.start, end: iv.end });
+  }
+  return out;
+};
+
+/** Ranges in order, merged where they touch; null when one is not a stretch of at most a day starting inside the day. */
+export function cleanRanges(ranges: Range[]): Range[] | null {
+  if (!Array.isArray(ranges) || !ranges.length) return null;
+  for (const g of ranges) {
+    if (!Number.isInteger(g?.start) || !Number.isInteger(g?.end) || g.start < 0 || g.start >= DAY || g.end <= g.start || g.end > g.start + DAY) return null;
+  }
+  const out = merge(ranges);
+  // Together they cannot be longer than a day, or a night shift would run into its own start.
+  if (out.length > MAX_RANGES || out[out.length - 1]!.end > out[0]!.start + DAY) return null;
+  return out;
+}
+
+export const rangeMinutes = (ranges: Range[]): number => ranges.reduce((s, g) => s + g.end - g.start, 0);
+
+function resolveRule(plan: Plan, base: Calendar, d: Weekday, rule: DayRule | undefined): Range[] {
+  if (rule === undefined) return [];
+  if (rule === PLAN_HOURS) return (base.weekDays as Record<number, TimeInterval[] | undefined>)[d] ?? [];
+  if (typeof rule === "string") return plan.shifts?.find((s) => s.id === rule)?.ranges ?? [];
+  return rule;
+}
+
+const baseCalendar = (plan: Plan): Calendar => plan.input.calendars.find((c) => c.id === CALENDAR_ID) ?? buildCalendar(plan.settings, Number((plan.input.projects[0]?.startAt ?? "2026").slice(0, 4)));
+
+/** The week a person works by: their own, or the one that follows from the plan's week (and an earlier part-time setting). */
+export function scheduleOf(plan: Plan, resourceId: string): PersonSchedule {
+  const own = plan.schedules?.[resourceId];
+  if (own) return own;
+  const base = baseCalendar(plan);
+  const cap = plan.capacity?.[resourceId];
+  const days: PersonSchedule["days"] = {};
+  for (const d of WEEK) {
+    const ivs = (base.weekDays as Record<number, TimeInterval[] | undefined>)[d];
+    if (!ivs?.length) continue;
+    if (!cap) days[d] = PLAN_HOURS;
+    else if (cap.days.includes(d)) days[d] = cap.minutesPerDay ? trim(ivs, cap.minutesPerDay) : PLAN_HOURS;
+  }
+  return { days };
+}
+
+/** The ranges of each weekday as the person works them (a night shift is shown whole on the day it starts). */
+export function weekOf(plan: Plan, resourceId: string): Record<Weekday, Range[]> {
+  const s = scheduleOf(plan, resourceId);
+  const base = baseCalendar(plan);
+  const out = {} as Record<Weekday, Range[]>;
+  for (const d of WEEK) out[d] = resolveRule(plan, base, d, s.days[d]);
+  return out;
+}
+
+export const weekMinutes = (plan: Plan, resourceId: string): number => Object.values(weekOf(plan, resourceId)).reduce((s, g) => s + rangeMinutes(g), 0);
+
+const prune = <K extends "schedules" | "reserves" | "capacity" | "contacts">(plan: Plan, key: K): void => {
+  if (plan[key] && !Object.keys(plan[key]!).length) delete plan[key];
+};
+
+/**
+ * Sets a person's week. Rules that make no sense are refused as a whole. A week that is just the plan's week removes
+ * the exception, so the person follows the plan again when its hours change.
+ */
+export function setSchedule(plan: Plan, resourceId: string, next: PersonSchedule): boolean {
+  if (!plan.input.resources.some((r) => r.id === resourceId)) return false;
+  const base = baseCalendar(plan);
+  const days: PersonSchedule["days"] = {};
+  for (const d of WEEK) {
+    const rule = next.days[d];
+    if (rule === undefined) continue;
+    if (typeof rule === "string") {
+      if (rule !== PLAN_HOURS && !plan.shifts?.some((s) => s.id === rule)) return false;
+      if (resolveRule(plan, base, d, rule).length) days[d] = rule;
+    } else {
+      const clean = cleanRanges(rule);
+      if (!clean) return false;
+      days[d] = clean;
+    }
+  }
+  if (!Object.keys(days).length) return false;
+  const plain = !next.holidays && WEEK.every((d) => {
+    const has = !!(base.weekDays as Record<number, TimeInterval[] | undefined>)[d]?.length;
+    return has ? days[d] === PLAN_HOURS : days[d] === undefined;
+  });
+  const all = { ...(plan.schedules ?? {}) };
+  if (plain) delete all[resourceId]; else all[resourceId] = next.holidays ? { days, holidays: true } : { days };
+  plan.schedules = all;
+  prune(plan, "schedules");
+  if (plan.capacity?.[resourceId]) { const { [resourceId]: _old, ...rest } = plan.capacity; plan.capacity = rest; prune(plan, "capacity"); }
+  syncCalendars(plan);
+  return true;
+}
+
+/** One weekday of a person: a rule, or null for a day off. */
+export function setDayRule(plan: Plan, resourceId: string, d: Weekday, rule: DayRule | null): boolean {
+  const cur = scheduleOf(plan, resourceId);
+  const days = { ...cur.days };
+  if (rule === null) delete days[d]; else days[d] = rule;
+  return setSchedule(plan, resourceId, { ...cur, days });
+}
+
+export function addShift(plan: Plan, name: string, ranges: Range[]): string | null {
+  const clean = cleanRanges(ranges);
+  const label = name.trim().slice(0, 40);
+  if (!clean || !label || (plan.shifts?.length ?? 0) >= MAX_SHIFTS) return null;
+  const id = nextId(plan, "s");
+  plan.shifts = [...(plan.shifts ?? []), { id, name: label, ranges: clean }];
+  return id;
+}
+
+/** Changes a shift for everyone who has it. */
+export function updateShift(plan: Plan, id: string, patch: { name?: string; ranges?: Range[] }): boolean {
+  const s = plan.shifts?.find((x) => x.id === id);
+  if (!s) return false;
+  if (patch.ranges) { const clean = cleanRanges(patch.ranges); if (!clean) return false; s.ranges = clean; }
+  if (patch.name !== undefined && patch.name.trim()) s.name = patch.name.trim().slice(0, 40);
+  syncCalendars(plan);
+  return true;
+}
+
+/** Removes a shift; whoever had it keeps the same hours as their own. */
+export function removeShift(plan: Plan, id: string): void {
+  const s = plan.shifts?.find((x) => x.id === id);
+  if (!s) return;
+  for (const own of Object.values(plan.schedules ?? {})) {
+    for (const d of WEEK) if (own.days[d] === id) own.days[d] = s.ranges.map((g) => ({ ...g }));
+  }
+  plan.shifts = plan.shifts!.filter((x) => x.id !== id);
+  if (!plan.shifts.length) delete plan.shifts;
+  syncCalendars(plan);
+}
+
+// ------------------------------------------------------------------ profiles
+
+export function addProfile(plan: Plan, name: string): string | null {
+  const label = name.trim().slice(0, 60);
+  if (!label || (plan.profiles?.length ?? 0) >= MAX_PROFILES || plan.profiles?.some((p) => p.name.toLowerCase() === label.toLowerCase())) return null;
+  const id = nextId(plan, "f");
+  plan.profiles = [...(plan.profiles ?? []), { id, name: label }];
+  return id;
+}
+
+export function renameProfile(plan: Plan, id: string, name: string): void {
+  const p = plan.profiles?.find((x) => x.id === id);
+  if (p && name.trim()) p.name = name.trim().slice(0, 60);
+}
+
+export function removeProfile(plan: Plan, id: string): void {
+  if (!plan.profiles) return;
+  plan.profiles = plan.profiles.filter((p) => p.id !== id);
+  if (!plan.profiles.length) delete plan.profiles;
+  for (const r of plan.input.resources) if (r.profile === id) delete r.profile;
+}
+
+/** Gives a person a profile of the plan; null takes it away. */
+export function setProfile(plan: Plan, resourceId: string, profileId: string | null): boolean {
+  const r = plan.input.resources.find((x) => x.id === resourceId);
+  if (!r || (profileId !== null && !plan.profiles?.some((p) => p.id === profileId))) return false;
+  if (profileId === null) delete r.profile; else r.profile = profileId;
+  return true;
+}
+
+export const profileName = (plan: Plan, resourceId: string): string => {
+  const id = plan.input.resources.find((r) => r.id === resourceId)?.profile;
+  return plan.profiles?.find((p) => p.id === id)?.name ?? "";
+};
+
+// ------------------------------------------------------------------ hours set aside for a project
+
+const RESERVE_DAYS = 5 * 365;
+
+/** Rebuilds the engine's reservations from `reserves`: each one runs from the start of its project. */
+export function syncReserves(plan: Plan): void {
+  plan.input.allocations = [];
+  for (const p of plan.input.projects) {
+    const from = p.startAt.slice(0, 10);
+    for (const [resourceId, minutesPerDay] of Object.entries(plan.reserves?.[p.id] ?? {})) {
+      if (!plan.input.resources.some((r) => r.id === resourceId)) continue;
+      plan.input.allocations.push({ id: `al-${p.id}-${resourceId}`, tenantId: TENANT, projectId: p.id, resourceId, from, to: addDays(from, RESERVE_DAYS), mode: { kind: "hours_per_day", minutesPerDay } });
+    }
+  }
+}
+
+export const reserveOf = (plan: Plan, projectId: string, resourceId: string): number | null => plan.reserves?.[projectId]?.[resourceId] ?? null;
+
+/** Hours a day of a person set aside for a project; null or 0 removes the reservation (the whole day is then available). */
+export function setReserve(plan: Plan, projectId: string, resourceId: string, minutes: number | null): boolean {
+  if (!plan.input.projects.some((p) => p.id === projectId) || !plan.input.resources.some((r) => r.id === resourceId)) return false;
+  if (minutes !== null && (!Number.isInteger(minutes) || minutes < 0 || minutes > DAY)) return false;
+  const all = { ...(plan.reserves ?? {}) };
+  const own = { ...(all[projectId] ?? {}) };
+  if (minutes) own[resourceId] = minutes; else delete own[resourceId];
+  if (Object.keys(own).length) all[projectId] = own; else delete all[projectId];
+  plan.reserves = all;
+  prune(plan, "reserves");
+  syncReserves(plan);
+  return true;
 }
 
 export function capacityOf(plan: Plan, resourceId: string): PersonCapacity {
@@ -239,13 +499,15 @@ export function updateProject(plan: Plan, id: string, patch: { name?: string; st
   const p = plan.input.projects.find((x) => x.id === id);
   if (!p) return;
   if (patch.name !== undefined && patch.name.trim()) p.name = patch.name.trim();
-  if (patch.startDate && isLocalDate(patch.startDate)) p.startAt = startTime(plan, patch.startDate);
+  if (patch.startDate && isLocalDate(patch.startDate)) { p.startAt = startTime(plan, patch.startDate); syncReserves(plan); }
 }
 
 export function removeProject(plan: Plan, id: string): void {
   if (plan.input.projects.length <= 1) return;
   const gone = new Set(plan.input.tasks.filter((t) => t.projectId === id).map((t) => t.id));
   plan.input.projects = plan.input.projects.filter((p) => p.id !== id);
+  if (plan.reserves?.[id]) { const { [id]: _gone, ...rest } = plan.reserves; plan.reserves = rest; prune(plan, "reserves"); }
+  syncReserves(plan);
   dropTasks(plan, gone);
 }
 
@@ -591,6 +853,12 @@ export function removePerson(plan: Plan, id: string): void {
   plan.input.absences = plan.input.absences.filter((a) => a.resourceId !== id);
   if (plan.contacts?.[id]) { const { [id]: _mail, ...rest } = plan.contacts; if (Object.keys(rest).length) plan.contacts = rest; else delete plan.contacts; }
   if (plan.capacity?.[id]) { const { [id]: _gone, ...rest } = plan.capacity; if (Object.keys(rest).length) plan.capacity = rest; else delete plan.capacity; syncCalendars(plan); }
+  if (plan.schedules?.[id]) { const { [id]: _own, ...rest } = plan.schedules; plan.schedules = rest; prune(plan, "schedules"); syncCalendars(plan); }
+  if (plan.reserves) {
+    for (const pid of Object.keys(plan.reserves)) { delete plan.reserves[pid]![id]; if (!Object.keys(plan.reserves[pid]!).length) delete plan.reserves[pid]; }
+    prune(plan, "reserves");
+    syncReserves(plan);
+  }
   if (plan.timeLog) plan.timeLog = plan.timeLog.filter((e) => e.resourceId !== id);
   const touched = new Set(plan.input.assignments.filter((a) => a.resourceId === id).map((a) => a.taskId));
   plan.input.assignments = plan.input.assignments.filter((a) => a.resourceId !== id);
@@ -624,6 +892,7 @@ export function setSettings(plan: Plan, patch: Partial<WorkSettings>): void {
   syncCalendars(plan);
   // Project starts follow the opening time of the working day.
   for (const p of plan.input.projects) p.startAt = startTime(plan, p.startAt.slice(0, 10));
+  syncReserves(plan);
 }
 
 // ------------------------------------------------------------------ results
@@ -800,3 +1069,6 @@ export function timeReport(plan: Plan, projectId?: string): TimeReport {
     byTask: tasks.filter((t) => perTask.has(t.id)).map((t) => ({ taskId: t.id, projectId: t.projectId, planned: t.workMinutes, logged: perTask.get(t.id)! })),
   };
 }
+
+/** The plan's own hours on a weekday; empty on a day the plan does not work. */
+export const planRanges = (plan: Plan, d: Weekday): Range[] => resolveRule(plan, baseCalendar(plan), d, PLAN_HOURS);

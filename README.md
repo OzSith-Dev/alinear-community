@@ -36,10 +36,16 @@ all the projects of the plan. It never moves your plan on its own. You decide.
   inside a section, and drag from the end of a bar to another bar to make it wait.
 - **Scheduling from work, not from dates.** You say how many hours a task takes and who does it. Start and finish come
   from the working calendar, time off, each person's share of the day and the tasks it waits for.
+- **The team, made once in Settings.** People with a profile (project lead, developer, QA analyst), an email, time
+  off with its reason, and their own working hours.
+- **Working hours and shifts per person.** Day by day, a person follows the plan's hours, a shift (morning,
+  afternoon, a night shift that ends the next day) or their own ranges, also on days the plan does not work and,
+  if you say so, on public holidays. The schedule is worked out with exactly those hours.
+- **Assignment of the team to each project.** How many hours a day of each person are set aside for a project, by
+  person and by profile, against the hours planned there. Asking for more than was set aside, or setting aside more
+  than the person's day across projects, is reported; nothing is moved.
 - **Team load across projects.** A day-by-day heat map of hours asked against hours available, per person, over every
   project in the plan.
-- **Part-time people.** Each person can have their own working days and hours per day, inside the plan's week.
-  Time off carries its reason.
 - **Team progress.** Each person gets a personal link, with no account, to see their own tasks and report hours
   worked, progress and problems. The lead reads the reports, answers in a conversation per task and decides which
   ones go into the plan. Nothing a team member sends changes the plan by itself.
@@ -71,7 +77,7 @@ all the projects of the plan. It never moves your plan on its own. You decide.
 ### Limits of this edition
 
 One person per account, 3 plans per account, 3 projects per plan, 200 tasks per plan, 20 people per plan, one working
-week per plan (people can work part of it, not outside it), 1,000 time entries per plan, 2,000 team messages per plan. Dependencies are finish-to-start.
+week per plan (each person can have their own hours on top), 12 shifts and 20 profiles per plan, 1,000 time entries per plan, 2,000 team messages per plan. Dependencies are finish-to-start.
 
 ## How it is built
 

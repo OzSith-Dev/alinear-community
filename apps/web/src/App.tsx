@@ -381,14 +381,14 @@ function Workspace({ initial, cloud, user, readOnly = false, startTab = "plan", 
 
       <main className="main">
         {tab === "plan" && activeProject && <PlanView store={store} projectId={activeProject} onProject={(id) => { setProjectId(id); setFocusTask(null); }} overloads={overloads} focusTask={focusTask} t={t} lang={lang} />}
-        {tab === "team" && <TeamView store={store} t={t} lang={lang} access={access} />}
+        {tab === "team" && <TeamView store={store} projectId={activeProject} onProject={setProjectId} onManage={() => setTab("settings")} t={t} lang={lang} />}
         {tab === "progress" && <ProgressView store={store} cloudId={readOnly ? null : cloudId} t={t} lang={lang} />}
         {tab === "time" && <TimeView store={store} t={t} lang={lang} />}
         {tab === "conflicts" && <ConflictsView store={store} overloads={overloads} t={t} lang={lang} onGoTo={(pid, tid) => { setProjectId(pid); setFocusTask(tid); setTab("plan"); }} />}
         {tab === "tracking" && <TrackingView store={store} t={t} lang={lang} onGoTo={(pid, tid) => { setProjectId(pid); setFocusTask(tid); setTab("plan"); }} />}
         {tab === "calendar" && <CalendarView store={store} t={t} lang={lang} onGoTo={(pid, tid) => { setProjectId(pid); setFocusTask(tid); setTab("plan"); }} />}
         {tab === "vigia" && <VigiaView store={store} t={t} lang={lang} onGoTo={(pid, tid) => { setProjectId(pid); setFocusTask(tid); setTab("plan"); }} />}
-        {tab === "settings" && <SettingsView store={store} t={t} lang={lang} onLang={onLang} share={share} />}
+        {tab === "settings" && <SettingsView store={store} t={t} lang={lang} onLang={onLang} share={share} access={access} />}
       </main>
       <Footer t={t} stats={`${leaves} ${t("tasks")} · ${plan.input.resources.length} ${t("people")} · ${t("recalculated")} ${computed.elapsedMs < 10 ? computed.elapsedMs.toFixed(1) : Math.round(computed.elapsedMs)} ms`} />
       {history && !readOnly && <HistoryPanel cloudId={cloudId} refreshKey={historyKey} t={t} lang={lang} onClose={closeHistory} />}
