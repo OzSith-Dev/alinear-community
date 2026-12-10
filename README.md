@@ -19,6 +19,13 @@ all the projects of the plan. It never moves your plan on its own. You decide.
   weeks") and a model on Amazon Bedrock proposes phases, tasks, hours, people and dependencies. The engine schedules
   the draft before you see it, so the preview already says when it would end and whether it asks anyone for more
   hours than they have. Nothing is created until you accept. Needs an account; 10 drafts a day.
+- **Vigía: "you are still in time".** Tie a promised date to a task or a section and say how many hours each task
+  still needs (an estimate, never worked hours subtracted from the plan). Vigía compares, per person, the hours
+  needed with the free hours before the date. If they do not fit it says by how many, the first date that would
+  work, and the ways out: who could take which task, and the last moment that handover still saves the date.
+  Commitments marked as protected are never moved by an option. "Can I promise this date?" answers on a copy of the
+  plan and saves nothing. Approving an option checks the plan again before changing it. With an account, the same
+  check runs every hour with the browser closed and leaves a notice in "My plans", once per piece of news.
 - **A history of every plan.** Each save records who changed what (hours, people, order, dates) and what it did to
   the end date and the conflicts, so the evolution of the plan can be read back. A plan is renamed where its name
   is shown, with a pencil.
@@ -70,9 +77,9 @@ week per plan (people can work part of it, not outside it), 1,000 time entries p
 
 ```
 apps/web              React 19 + Vite. The whole app: grid, Gantt, team load, conflicts.
-apps/api              A small Node.js server for the two things a browser must not do: email and calling the model.
+apps/api              A small Node.js server for what a browser must not do: email, calling the model, the hourly check.
 packages/scheduling   The scheduling engine. TypeScript, no dependencies, no I/O.
-migrations/           The database: six tables, their grants and their row level security policies.
+migrations/           The database: seven tables, their grants and their row level security policies.
 amplify.jsonc         AWS Amplify app: static build, the /api server and the managed backend (Postgres, sign-in, Data API).
 ```
 
@@ -118,6 +125,21 @@ Drafts with AI:
 - It needs `AI_MODEL` (a Bedrock model id, such as `amazon.nova-lite-v1:0`) and an environment role allowed to call
   `bedrock:InvokeModel` on that model. Without them the button does not appear.
 
+Vigía's hourly check:
+
+- The calculation is plain TypeScript shared by the browser and the server (`apps/web/src/vigia.ts`,
+  `vigia-alerts.ts`). It forecasts on a copy of the plan with the same engine; nothing is rescheduled by itself.
+- AWS Amplify has no scheduled jobs, so an Amazon EventBridge rule (`rate(1 hour)`) calls `POST /api/vigia/check`
+  through an API destination. The server answers only to the secret in the `x-vigia-key` header
+  (`VIGIA_CRON_KEY`, at least 24 characters, compared in constant time).
+- No user is present, so the server reads the saved plans as the environment's own role (signed requests, no stored
+  database key) and writes each notice under the owner of its plan. Row level security on `vigia_alerts` lets each
+  account read only its own.
+- There is at most one notice per commitment. It is marked as new again only when the news changes (the status, the
+  promised date or the recommended way out); moving figures are updated silently.
+- Without `VIGIA_CRON_KEY` the endpoint is off and `/api/health` answers `{"vigia": false}`; the Vigía tab still
+  works and notices are written when you save.
+
 The engine works in whole minutes and local dates, never floating-point hours or time-zone-shifted days. A person's
 capacity on a day is their calendar, minus time off, times their share of the day on that assignment. A section adds up
 its subtasks without counting work twice. A milestone has no work and no duration.
@@ -135,6 +157,7 @@ npm run build        # production build: the site in apps/web/dist, the server i
 npm run dev:api      # the mail server on http://127.0.0.1:3001 (MAIL_DRY_RUN=1 prints notices instead of sending)
 npm run test:e2e     # browser tests of the built app (once: npx playwright install chromium)
 npm run demo:engine  # the engine on its acceptance cases, in the terminal
+npm run demo:vigia   # Vigía on its worked case: the gap, the ways out and the last moment to decide
 ```
 
 Without a backend the app runs in local mode, which is the full product minus accounts. To run with the backend

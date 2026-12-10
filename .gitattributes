@@ -1,0 +1,2 @@
+# Applied migrations are checksummed byte by byte: keep them LF on every checkout.
+migrations/*.sql text eol=lf

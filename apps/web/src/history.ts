@@ -17,7 +17,8 @@ export type ChangeKind =
   | "person_added" | "person_removed" | "person_renamed" | "person_capacity" | "person_email"
   | "absence_added" | "absence_removed"
   | "time_logged" | "time_removed"
-  | "settings" | "baseline_set" | "baseline_cleared";
+  | "settings" | "baseline_set" | "baseline_cleared"
+  | "commitment_added" | "commitment_removed" | "commitment_date" | "remaining_set";
 
 /** `what` is the thing changed (a task, a person…); `from` and `to` its value before and after, when it has one. */
 export interface Change { k: ChangeKind; what: string; from?: string; to?: string }
@@ -113,6 +114,18 @@ export function diffPlans(a: Plan, b: Plan): Change[] {
   for (const e of b.timeLog ?? []) if (!la.has(e.id)) add("time_logged", tb.get(e.taskId)?.name ?? "?", rb.get(e.resourceId)?.name ?? "?", hoursText(e.minutes));
   for (const e of a.timeLog ?? []) if (!lb.has(e.id) && tb.has(e.taskId)) add("time_removed", ta.get(e.taskId)?.name ?? "?", ra.get(e.resourceId)?.name ?? "?", hoursText(e.minutes));
 
+  const ca = byId(a.commitments ?? []), cb = byId(b.commitments ?? []);
+  for (const c of b.commitments ?? []) {
+    const old = ca.get(c.id);
+    if (!old) add("commitment_added", tb.get(c.taskId)?.name ?? c.name, undefined, c.promised.slice(0, 10));
+    else if (old.promised !== c.promised) add("commitment_date", tb.get(c.taskId)?.name ?? c.name, old.promised.slice(0, 10), c.promised.slice(0, 10));
+  }
+  for (const c of a.commitments ?? []) if (!cb.has(c.id) && tb.has(c.taskId)) add("commitment_removed", ta.get(c.taskId)?.name ?? c.name);
+  for (const [id, est] of Object.entries(b.remaining ?? {})) {
+    const old = a.remaining?.[id];
+    if (tb.has(id) && (!old || old.minutes !== est.minutes)) add("remaining_set", tb.get(id)!.name, old ? hoursText(old.minutes) : "", hoursText(est.minutes));
+  }
+
   if (JSON.stringify(a.settings) !== JSON.stringify(b.settings)) add("settings", "");
   if (JSON.stringify(a.baseline ?? null) !== JSON.stringify(b.baseline ?? null)) {
     if (b.baseline) add("baseline_set", "", undefined, b.baseline.takenOn); else add("baseline_cleared", "");
@@ -136,7 +149,7 @@ const KINDS = new Set<string>([
   "plan_renamed", "project_added", "project_removed", "project_renamed", "project_start", "task_added", "task_removed", "task_renamed",
   "task_hours", "task_progress", "task_people", "task_after", "task_moved", "task_milestone", "task_dates", "tasks_reordered", "person_added",
   "person_removed", "person_renamed", "person_capacity", "person_email", "absence_added", "absence_removed", "time_logged", "time_removed",
-  "settings", "baseline_set", "baseline_cleared",
+  "settings", "baseline_set", "baseline_cleared", "commitment_added", "commitment_removed", "commitment_date", "remaining_set",
 ]);
 
 /** Reads changes back from storage, dropping anything this version does not know how to show. */

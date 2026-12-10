@@ -11,3 +11,5 @@ amplify.local.json
 .env.*
 !.env.example
 test-results/
+
+/amplify.local.json

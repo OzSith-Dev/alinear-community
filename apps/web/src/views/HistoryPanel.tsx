@@ -11,7 +11,8 @@ const LABEL: Record<Change["k"], Key> = {
   task_dates: "hTaskDates", tasks_reordered: "hReordered", person_added: "hPersonAdded", person_removed: "hPersonRemoved",
   person_renamed: "hPersonRenamed", person_capacity: "hPersonCapacity", person_email: "hPersonEmail", absence_added: "hAbsenceAdded",
   absence_removed: "hAbsenceRemoved", time_logged: "hTimeLogged", time_removed: "hTimeRemoved", settings: "hSettings", baseline_set: "hBaselineSet",
-  baseline_cleared: "hBaselineCleared",
+  baseline_cleared: "hBaselineCleared", commitment_added: "hCommitAdded", commitment_removed: "hCommitRemoved", commitment_date: "hCommitDate",
+  remaining_set: "hRemaining",
 };
 const TONE: Partial<Record<Change["k"], string>> = {
   project_added: "add", task_added: "add", person_added: "add", absence_added: "add", time_logged: "add",
@@ -25,7 +26,7 @@ function values(c: Change, t: T, lang: Lang): { from?: string; to?: string } {
     if (v === undefined) return undefined;
     if (v === "") return "—";
     if (DATE.test(v)) return shortDate(lang, v);
-    if (c.k === "task_hours") return `${v} h`;
+    if (c.k === "task_hours" || c.k === "remaining_set") return `${v} h`;
     if (c.k === "task_progress") return `${v} %`;
     return v;
   };

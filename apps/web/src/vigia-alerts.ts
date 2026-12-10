@@ -1,0 +1,85 @@
+/**
+ * Vigía's notices: what to tell the lead about each promised date, and what to change in the inbox so that the same
+ * news is never told twice. Pure, shared by the browser (after a save) and the server (the scheduled check).
+ */
+
+import type { Plan } from "./model.ts";
+import { assessAll } from "./vigia.ts";
+
+export type AlertStatus = "at_risk" | "no_way" | "needs_update";
+
+export interface AlertDetail {
+  /** What was promised, by name, and when. */
+  name: string;
+  promised: string;
+  gapMinutes: number;
+  /** Last moment the recommended option still works; null when there is none. */
+  decideBy: string | null;
+  firstViable: string | null;
+  /** The recommended option, in names: hand `task` over from one person to another. */
+  option: { task: string; from: string; to: string; minutes: number } | null;
+  /** Tasks that need a fresh estimate (status needs_update). */
+  tasks: string[];
+  /** The clock the assessment was made at (local date-time of the plan). */
+  at: string;
+}
+
+export interface AlertDraft { commitmentId: string; status: AlertStatus; fingerprint: string; detail: AlertDetail }
+export interface StoredAlert { commitmentId: string; status: string; fingerprint: string; detail?: unknown }
+
+/** The notices a plan deserves at `now`: one per commitment at risk or waiting for an estimate, none for the rest. */
+export function alertsFor(plan: Plan, now: string): AlertDraft[] {
+  const person = new Map(plan.input.resources.map((r) => [r.id, r.name] as const));
+  const task = new Map(plan.input.tasks.map((t) => [t.id, t.name] as const));
+  const out: AlertDraft[] = [];
+  for (const a of assessAll(plan, now)) {
+    const c = plan.commitments!.find((x) => x.id === a.commitmentId)!;
+    const name = (task.get(c.taskId) || c.name || "—").slice(0, 200);
+    if (a.status === "needs_update") {
+      const tasks = a.taskIds.map((id) => (task.get(id) ?? "—").slice(0, 120)).slice(0, 10);
+      out.push({ commitmentId: c.id, status: "needs_update", fingerprint: ["needs_update", c.promised, ...a.taskIds].join("|").slice(0, 300),
+        detail: { name, promised: c.promised, gapMinutes: 0, decideBy: null, firstViable: null, option: null, tasks, at: now } });
+    } else if (a.status === "at_risk") {
+      const first = a.options.find((o) => o.kind === "reassign");
+      const option = first && first.kind === "reassign" ? { task: (task.get(first.taskId) ?? "—").slice(0, 120), from: person.get(first.fromId) ?? "?", to: person.get(first.toId) ?? "?", minutes: first.minutes } : null;
+      const status: AlertStatus = a.canKeepPromise ? "at_risk" : "no_way";
+      // The hours of the gap are left out on purpose: they drift as the clock moves, and drift is not news.
+      const fingerprint = [status, c.promised, first && first.kind === "reassign" ? `${first.taskId}>${first.toId}` : "-"].join("|").slice(0, 300);
+      out.push({ commitmentId: c.id, status, fingerprint,
+        detail: { name, promised: c.promised, gapMinutes: a.gapMinutes, decideBy: first && first.kind === "reassign" ? first.decideBy : null, firstViable: a.firstViable, option, tasks: [], at: now } });
+    }
+  }
+  return out;
+}
+
+export interface AlertChanges {
+  /** Commitments that had no notice. */
+  insert: AlertDraft[];
+  /** Notices whose news changed: shown as new again. */
+  renew: AlertDraft[];
+  /** Same news, figures moved (the gap, the clock): updated quietly, still read if it was read. */
+  refresh: AlertDraft[];
+  /** Commitments back on track, finished or gone. */
+  remove: string[];
+}
+
+/** What to write so the inbox matches `fresh`. Running it again on the result changes nothing. */
+export function diffAlerts(stored: StoredAlert[], fresh: AlertDraft[]): AlertChanges {
+  const old = new Map(stored.map((s) => [s.commitmentId, s] as const));
+  const out: AlertChanges = { insert: [], renew: [], refresh: [], remove: [] };
+  const sameFigures = (a: unknown, b: AlertDetail): boolean => {
+    const x = (a && typeof a === "object" ? a : {}) as Partial<AlertDetail>;
+    return x.gapMinutes === b.gapMinutes && x.decideBy === b.decideBy && x.firstViable === b.firstViable && x.name === b.name;
+  };
+  for (const f of fresh) {
+    const s = old.get(f.commitmentId);
+    if (!s) out.insert.push(f);
+    else if (s.fingerprint !== f.fingerprint) out.renew.push(f);
+    else if (!sameFigures(s.detail, f.detail)) out.refresh.push(f);
+  }
+  const alive = new Set(fresh.map((f) => f.commitmentId));
+  for (const s of stored) if (!alive.has(s.commitmentId)) out.remove.push(s.commitmentId);
+  return out;
+}
+
+export const hasChanges = (c: AlertChanges): boolean => c.insert.length + c.renew.length + c.refresh.length + c.remove.length > 0;

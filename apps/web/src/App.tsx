@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronLeft, Eye, FileSpreadsheet, Redo2, TriangleAlert, Undo2, Compass, History, Zap } from "lucide-react";
-import { addEvent, cloudEnabled, createMemberLink, currentUser, listMemberLinks, loadPlan, mailAvailable, sendNotices, loadShared, removeMemberLink, savePlan, setSharing, signOut, type CloudUser } from "./cloud.ts";
+import { addEvent, markAlertsSeen, syncAlerts, cloudEnabled, createMemberLink, currentUser, listMemberLinks, loadPlan, mailAvailable, sendNotices, loadShared, removeMemberLink, savePlan, setSharing, signOut, type CloudUser } from "./cloud.ts";
 import { downloadPlan } from "./export.ts";
 import { describeSave, pushLocalHistory } from "./history.ts";
 import { initialLang, saveLang, translator, type Key, type Lang, type T } from "./i18n.ts";
@@ -21,20 +21,22 @@ import { ProgressView } from "./views/ProgressView.tsx";
 import { MemberView } from "./views/MemberView.tsx";
 import { EditableName } from "./views/EditableName.tsx";
 import { HistoryPanel } from "./views/HistoryPanel.tsx";
+import { VigiaView } from "./views/VigiaView.tsx";
+import { assessAll } from "./vigia.ts";
 import { Tour, markTourSeen, tourSeen, type TourTab } from "./views/Tour.tsx";
 import { LangToggle, ThemeButton, UserMenu } from "./views/UserMenu.tsx";
 
 const REPO = "https://github.com/OzSith-Dev/alinear-community";
 
 type Session = { s: "checking" } | { s: "anon" } | { s: "local" } | { s: "user"; user: CloudUser };
-interface OpenPlan { id: string; plan: Plan; version: number; nonce: number; shareToken: string | null }
+interface OpenPlan { id: string; plan: Plan; version: number; nonce: number; shareToken: string | null; tab: Tab }
 const QUERY = new URLSearchParams(window.location.search);
 const SHARE = QUERY.get("share");
 /** Token of an emailed "choose a new password" link. */
 const RESET = SHARE ? null : QUERY.get("token");
 /** Personal link of a team member: their tasks and reports, without an account. */
 const MEMBER = QUERY.get("member");
-type Tab = "plan" | "tracking" | "calendar" | "team" | "time" | "progress" | "conflicts" | "settings";
+type Tab = "vigia" | "plan" | "tracking" | "calendar" | "team" | "time" | "progress" | "conflicts" | "settings";
 type SaveStatus = "saved" | "saving" | "error" | "conflict";
 
 function Brand() {
@@ -95,11 +97,11 @@ export function App() {
     return () => { alive = false; };
   }, []);
 
-  const openPlan = useCallback(async (id: string) => {
+  const openPlan = useCallback(async (id: string, tab: Tab = "plan") => {
     setOpening(true); setError(null);
     const r = await loadPlan(id).catch(() => null);
     setOpening(false);
-    if (r) setOpen({ id, plan: r.plan, version: r.version, nonce: Date.now(), shareToken: r.shareToken }); else setError("errNetwork");
+    if (r) { setOpen({ id, plan: r.plan, version: r.version, nonce: Date.now(), shareToken: r.shareToken, tab }); void markAlertsSeen(id).catch(() => undefined); } else setError("errNetwork");
   }, []);
 
   const leave = useCallback(async () => {
@@ -154,7 +156,7 @@ export function App() {
           <UserMenu user={session.user} t={t} lang={lang} onLang={changeLang} onSignOut={() => void leave()} />
         </header>
         {error && <div className="notice bad" role="alert">{t(error)}</div>}
-        {opening ? <div className="center-screen">{t("loading")}</div> : <PlansView t={t} lang={lang} actor={session.user.name || session.user.email || ""} onOpen={(id) => void openPlan(id)} />}
+        {opening ? <div className="center-screen">{t("loading")}</div> : <PlansView t={t} lang={lang} actor={session.user.name || session.user.email || ""} onOpen={(id, vigia) => void openPlan(id, vigia ? "vigia" : "plan")} />}
         <Footer t={t} />
       </>
     );
@@ -168,6 +170,7 @@ export function App() {
         initial={open ? open.plan : localPlan}
         cloud={open ? { id: open.id, version: open.version, shareToken: open.shareToken } : null}
         user={session.s === "user" ? session.user : null}
+        startTab={open?.tab ?? "plan"}
         t={t} lang={lang} onLang={changeLang}
         onBack={() => setOpen(null)}
         onReload={() => { if (open) void openPlan(open.id); }}
@@ -178,8 +181,8 @@ export function App() {
   );
 }
 
-function Workspace({ initial, cloud, user, readOnly = false, t, lang, onLang, onBack, onReload, onSignIn, onSignOut }: {
-  initial: Plan; cloud: { id: string; version: number; shareToken: string | null } | null; user: CloudUser | null; readOnly?: boolean; t: T; lang: Lang; onLang: (l: Lang) => void;
+function Workspace({ initial, cloud, user, readOnly = false, startTab = "plan", t, lang, onLang, onBack, onReload, onSignIn, onSignOut }: {
+  initial: Plan; cloud: { id: string; version: number; shareToken: string | null } | null; user: CloudUser | null; readOnly?: boolean; startTab?: Tab; t: T; lang: Lang; onLang: (l: Lang) => void;
   onBack: () => void; onReload: () => void; onSignIn: () => void; onSignOut: () => void;
 }) {
   const live = usePlanStore(initial);
@@ -188,7 +191,7 @@ function Workspace({ initial, cloud, user, readOnly = false, t, lang, onLang, on
   const { plan, computed } = store;
   const [shareToken, setShareToken] = useState(cloud?.shareToken ?? null);
 
-  const [tab, setTab] = useState<Tab>("plan");
+  const [tab, setTab] = useState<Tab>(startTab);
   const [projectId, setProjectId] = useState(plan.input.projects[0]?.id ?? "");
   const [focusTask, setFocusTask] = useState<string | null>(null);
   const [status, setStatus] = useState<SaveStatus>("saved");
@@ -256,6 +259,10 @@ function Workspace({ initial, cloud, user, readOnly = false, t, lang, onLang, on
     const entry = describeSave(lastSaved.current, doc);
     if (entry) void addEvent(cloudId, actor, entry).then(() => setHistoryKey((k) => k + 1)).catch(() => undefined);
     lastSaved.current = doc;
+    // Vigía's inbox follows the plan just saved; the scheduled check does the same with the browser closed.
+    if (doc.commitments?.length || entry?.changes.some((c) => c.k === "commitment_removed")) {
+      void syncAlerts(cloudId, doc, doc.demoNow ?? `${todayLocal()}T${new Date().toTimeString().slice(0, 5)}`).catch(() => false);
+    }
     if (pending.current) void flush(); else setStatus("saved");
   }, [cloudId, actor]);
 
@@ -300,10 +307,13 @@ function Workspace({ initial, cloud, user, readOnly = false, t, lang, onLang, on
     return () => window.removeEventListener("keydown", onKey);
   }, [store]);
 
+  // Commitments at risk or waiting for an estimate, at the clock of the plan (a demonstration plan has its own).
+  const watchNow = plan.demoNow ?? `${todayLocal()}T${new Date().toTimeString().slice(0, 5)}`;
+  const alerts = useMemo(() => assessAll(plan, watchNow).filter((a) => a.status === "at_risk" || a.status === "needs_update").length, [plan, watchNow]);
   const leaves = plan.input.tasks.filter((x) => x.kind !== "summary").length;
   const statusText = status === "saving" ? t("saving") : status === "error" ? t("saveError") : cloudId ? t("saved") : t("savedLocally");
   const tabs: Array<{ id: Tab; label: string; count?: number }> = [
-    { id: "plan", label: t("tabPlan") }, { id: "tracking", label: t("tabTracking") }, { id: "calendar", label: t("tabCalendar") }, { id: "team", label: t("tabTeam") }, { id: "time", label: t("tabTime") }, { id: "progress", label: t("tabProgress") }, { id: "conflicts", label: t("tabConflicts"), count: overloads.length }, { id: "settings", label: t("tabSettings") },
+    { id: "plan", label: t("tabPlan") }, { id: "tracking", label: t("tabTracking") }, { id: "calendar", label: t("tabCalendar") }, { id: "team", label: t("tabTeam") }, { id: "time", label: t("tabTime") }, { id: "progress", label: t("tabProgress") }, { id: "conflicts", label: t("tabConflicts"), count: overloads.length }, { id: "vigia", label: t("tabVigia"), count: alerts }, { id: "settings", label: t("tabSettings") },
   ];
 
   // Saves whatever is pending and waits for a save already on its way.
@@ -366,6 +376,7 @@ function Workspace({ initial, cloud, user, readOnly = false, t, lang, onLang, on
         {tab === "conflicts" && <ConflictsView store={store} overloads={overloads} t={t} lang={lang} onGoTo={(pid, tid) => { setProjectId(pid); setFocusTask(tid); setTab("plan"); }} />}
         {tab === "tracking" && <TrackingView store={store} t={t} lang={lang} onGoTo={(pid, tid) => { setProjectId(pid); setFocusTask(tid); setTab("plan"); }} />}
         {tab === "calendar" && <CalendarView store={store} t={t} lang={lang} onGoTo={(pid, tid) => { setProjectId(pid); setFocusTask(tid); setTab("plan"); }} />}
+        {tab === "vigia" && <VigiaView store={store} t={t} lang={lang} onGoTo={(pid, tid) => { setProjectId(pid); setFocusTask(tid); setTab("plan"); }} />}
         {tab === "settings" && <SettingsView store={store} t={t} lang={lang} onLang={onLang} share={share} />}
       </main>
       <Footer t={t} stats={`${leaves} ${t("tasks")} · ${plan.input.resources.length} ${t("people")} · ${t("recalculated")} ${computed.elapsedMs < 10 ? computed.elapsedMs.toFixed(1) : Math.round(computed.elapsedMs)} ms`} />
