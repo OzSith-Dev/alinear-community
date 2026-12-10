@@ -95,6 +95,8 @@ export interface Plan {
    * predecessors were typed by hand, which the automatic order leaves alone.
    */
   queue?: { auto: string[]; manual: string[] };
+  /** Tasks whose hours were split among their people on purpose (a way out of Vigía): they are not shared again by who is there. */
+  keptSplit?: string[];
   /** A fixed "now" (local date-time) for a demonstration plan; absent in real plans, which use the clock. */
   demoNow?: string;
   /** Counter for new ids. */
@@ -808,7 +810,7 @@ export function rebalance(plan: Plan): boolean {
     const { result } = compute(plan);
     let moved = false;
     for (const t of plan.input.tasks) {
-      if (t.kind !== "task" || t.workMinutes <= 0 || t.actualStart || (t.percentComplete ?? 0) > 0) continue;
+      if (t.kind !== "task" || t.workMinutes <= 0 || t.actualStart || (t.percentComplete ?? 0) > 0 || plan.keptSplit?.includes(t.id)) continue;
       const mine = plan.input.assignments.filter((a) => a.taskId === t.id);
       const start = result.tasks[t.id]?.start;
       if (mine.length < 2 || !start || mine.some((a) => a.mode.kind !== "percent")) continue;
@@ -874,10 +876,13 @@ export function addToTask(plan: Plan, taskId: string, resourceId: string): boole
   plan.input.assignments.push({ id: nextId(plan, "a"), tenantId: TENANT, taskId, resourceId, workMinutes: 0, mode: { kind: "percent", percent: 100 } });
   shareWork(plan, t);
   resequence(plan);
+  rebalance(plan);
   return true;
 }
 
 function shareWork(plan: Plan, t: Task): void {
+  // The hours or the people of the task were changed by hand: a split kept on purpose no longer stands.
+  if (plan.keptSplit) plan.keptSplit = plan.keptSplit.filter((id) => id !== t.id);
   const mine = plan.input.assignments.filter((a) => a.taskId === t.id);
   if (!mine.length) return;
   const each = Math.floor(t.workMinutes / mine.length);

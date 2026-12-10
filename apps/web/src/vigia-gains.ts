@@ -16,7 +16,7 @@
  */
 
 import { addDays, type ScheduleResult } from "@alinear/scheduling";
-import { addToTask, resequence, workingMinutes, type Plan } from "./model.ts";
+import { addToTask, rebalance, resequence, workingMinutes, type Plan } from "./model.ts";
 import { assessAll, forecast, protectedIntact, scopeLeaves, type Forecast } from "./vigia.ts";
 
 /** A promised delivery whose work would end at another moment. Protected ones never appear: they are left as they are. */
@@ -82,6 +82,7 @@ function handOver(plan: Plan, taskId: string, fromId: string, toId: string): boo
   if (!a || mine.some((x) => x.resourceId === toId) || !plan.input.resources.some((r) => r.id === toId)) return false;
   a.resourceId = toId;
   resequence(plan);
+  rebalance(plan);
   return true;
 }
 
