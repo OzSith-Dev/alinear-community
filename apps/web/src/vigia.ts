@@ -708,6 +708,11 @@ function assessAt(plan: Plan, commitment: Commitment, now: string, windows: bool
   const byCapacity = people.map((p) => finishOf(free, p.resourceId, batches.get(p.resourceId) ?? [], now));
   const firstViable = byCapacity.includes(null) ? null : later(byCapacity.reduce(later, null), linkedFinish);
   const late = linkedFinish !== null && linkedFinish > promised;
+  /** When each person ends the commitment's work on a changed copy of the plan, with the free time left there. */
+  const endsOn = (trial: Plan, tf: Forecast): Array<string | null> => {
+    const there = freeTime(trial, tf, scope, now, ahead);
+    return [...batchesOf(trial, tf, openLeaves, now)].map(([r, work]) => finishOf(there, r, work, now));
+  };
   const protectedIds = (plan.commitments ?? []).filter((c) => c.protected && c.id !== commitmentId).map((c) => c.id);
 
   const base = { commitmentId, promised, needMinutes: people.reduce((n, p) => n + p.needMinutes, 0), freeMinutes: people.reduce((n, p) => n + p.freeMinutes, 0), gapMinutes, people, linkedFinish, firstViable, protectedIds };
@@ -745,8 +750,9 @@ function assessAt(plan: Plan, commitment: Commitment, now: string, windows: bool
           if (canStart === null || canStart > decideByOnPlan || (linked !== null && linked > promised)) continue;
           if (!protectedIntact(plan, trial, now, commitmentId, { before: fc, after: tf })) continue;
           // Read again on the plan as handed over: its links (and their delays, on whatever calendar the engine
-          // measures them) say when each part can start there. The card shows that plan, or nothing.
-          const ends = [...batchesOf(trial, tf, openLeaves, now)].map(([r, work]) => finishOf(free, r, work, now));
+          // measures them) say when each part can start there, and the work it moves elsewhere (another project
+          // that follows the task) takes the hours where it lands. The card shows that plan, or nothing.
+          const ends = endsOn(trial, tf);
           if (ends.includes(null) || ends.some((x) => x! > promised)) continue;
           option.finish = later(ends.reduce(later, null), linked) ?? promised;
           options.push(option);
@@ -794,8 +800,8 @@ function assessAt(plan: Plan, commitment: Commitment, now: string, windows: bool
         const canStart = parts.map((x) => tf.result.tasks[x.taskId]?.start ?? null).filter((x): x is string => x !== null).sort()[0] ?? null;
         const linked = tf.result.tasks[commitment.taskId]?.finish ?? null;
         if (canStart === null || canStart > decideByOnPlan || !protectedIntact(plan, trial, now, commitmentId, { before: fc, after: tf })) continue;
-        // Everyone's work as shared, each part no earlier than its task can start.
-        const ends = [...batchesOf(trial, tf, openLeaves, now)].map(([r, work]) => finishOf(free, r, work, now));
+        // Everyone's work as shared, each part no earlier than its task can start, on the plan as shared.
+        const ends = endsOn(trial, tf);
         if (ends.includes(null)) continue;
         option.finish = later(ends.reduce(later, null), linked) ?? promised;
         if (option.finish > promised) option.keepsPromise = false;

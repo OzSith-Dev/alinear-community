@@ -80,12 +80,17 @@ Thursday afternoon. In the smallest case the card read "on time" for a date that
   A link to a section counts for every task under it, as in the engine. Links of the automatic order are not floors.
 - **Capacity.** A person's work is grouped by floor. For every floor T, the work that cannot begin before T must fit
   in their free time from T to the promised date; the gap is the largest shortfall. The first date that fits, and the
-  end of handing over and sharing, walk the batches the same way. A hand-over is read again on the plan as handed over.
+  end of handing over and sharing, walk the batches the same way.
+- **Hand-overs and shares are read on the plan as changed.** «Keeps the date» and the end shown come from the copy
+  with the option applied: its links and delays, and the free time left there, including work of another project that
+  the change drags along (VS-14). Protected commitments must still read the same, as before.
+- **Wording.** A gap says "although the schedule still shows it on time" only while the end by the links is within the
+  promised date; when it is already later, the card says so and gives that date.
 - **Other work in the day.** Work of other projects now takes the hours where the engine lays it out (from its start
   on its first day), not the first hours of the day. Work booked twice over the same hours still takes its minutes.
 - **Not part of this patch:** finish-to-finish and start-to-finish links do not enter the capacity check. They
   constrain when a task ends, not when it can begin; the dates by the links still honour them, as before.
-- **Tests:** `apps/web/src/vigia-start.test.ts` (VS-01 to VS-13), Q-05 of the queue and the known rescue unchanged.
+- **Tests:** `apps/web/src/vigia-start.test.ts` (VS-01 to VS-14), `e2e/vigia-gap.e2e.ts`, Q-05 of the queue and the known rescue unchanged.
 
 ## Tests
 

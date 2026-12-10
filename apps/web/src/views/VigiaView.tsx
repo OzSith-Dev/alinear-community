@@ -175,7 +175,14 @@ export function VigiaView({ store, vigia, now, t, lang, onGoTo }: { store: PlanS
         {threeDates(a)}
         {a.status === "on_track"
           ? <p className="vg-line ok"><CircleCheck size={15} /> {t("vgOnTrack", { date: whenText(lang, promised) })}</p>
-          : <p className="vg-line bad"><TriangleAlert size={15} /> {a.gapMinutes > 0 ? t("vgGap", { hours: hoursText(a.gapMinutes), date: whenText(lang, promised) }) : t("vgLinkedLate", { date: whenText(lang, a.linkedFinish ?? promised) })}</p>}
+          : <p className="vg-line bad"><TriangleAlert size={15} /> {a.gapMinutes > 0
+            // "Although the schedule still shows it on time" only while it does: the end by the links is within the date.
+            ? a.linkedFinish !== null && a.linkedFinish <= promised
+              ? t("vgGap", { hours: hoursText(a.gapMinutes), date: whenText(lang, promised) })
+              : a.linkedFinish !== null
+                ? t("vgGapLate", { hours: hoursText(a.gapMinutes), date: whenText(lang, promised), linked: whenText(lang, a.linkedFinish) })
+                : t("vgGapPlain", { hours: hoursText(a.gapMinutes), date: whenText(lang, promised) })
+            : t("vgLinkedLate", { date: whenText(lang, a.linkedFinish ?? promised) })}</p>}
       </>
     );
   };

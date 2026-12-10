@@ -4,7 +4,7 @@
  * having room for work that could only begin on Thursday afternoon. Fixed clock, invented data.
  */
 import { describe, expect, it } from "vitest";
-import { addDependency, addPerson, addProfile, addProject, emptyPlan, setProfile, setSchedule, setStart, startKind, type Plan, type Range } from "./model.ts";
+import { addAbsence, addDependency, addPerson, addProfile, addProject, emptyPlan, setProfile, setSchedule, setStart, startKind, type Plan, type Range } from "./model.ts";
 import { fill } from "./sample.ts";
 import { applyOption, assess, forecast, protectedIntact, type Assessment, type Option } from "./vigia.ts";
 import { gainHolds, gains } from "./vigia-gains.ts";
@@ -280,5 +280,61 @@ describe("hours before the work can start do not count for it", () => {
       expect(tf.result.tasks[id(plan, "Ajustes")]!.start).toBe("2027-01-14T17:00");
     }
     expect(o).toBeUndefined();
+  });
+
+  /**
+   * Ana is off on Thursday, so «Ajustes» (6 h, not before Thursday 09:00) waits for Friday and the delivery of Thursday
+   * 18:00 is 6 h short. In another project, «Pruebas de integración» (Beto, 8 h, not protected) starts with «Ajustes»
+   * (a start-to-start link kept in the plan's data): as planned it sits on Friday, so Beto looks free all Thursday.
+   * Handing «Ajustes» to Beto brings both to Thursday 09:00: his Thursday is no longer free. A protected inventory of
+   * Beto's on Monday must read the same whatever is offered.
+   */
+  function dragged(): { plan: Plan; ana: string; beto: string } {
+    const plan = emptyPlan("Regresión: el traspaso arrastra otro proyecto", "2027-01-11");
+    delete plan.queue;
+    const ana = addPerson(plan, "Ana Rojas")!, beto = addPerson(plan, "Beto Díaz")!;
+    const dev = addProfile(plan, "Analista Programador")!;
+    setProfile(plan, ana, dev); setProfile(plan, beto, dev);
+    addAbsence(plan, ana, "2027-01-14", "2027-01-14");
+    const p = plan.input.projects[0]!.id;
+    fill(plan, p, [{ name: "Entrega del jueves" }, { name: "Ajustes", hours: 6, people: "Ana", child: true }]);
+    setStart(plan, id(plan, "Ajustes"), "2027-01-14T09:00");
+    const q = addProject(plan, "Integraciones", "2027-01-11")!;
+    fill(plan, q, [{ name: "Pruebas de integración", hours: 8, people: "Beto" }, { name: "Inventario", hours: 4, people: "Beto" }]);
+    setStart(plan, id(plan, "Inventario"), "2027-01-18T09:00");
+    const tenantId = plan.input.dependencies[0]?.tenantId ?? plan.input.tasks[0]!.tenantId;
+    plan.input.dependencies.push({ id: "dx", tenantId, predecessorId: id(plan, "Ajustes"), successorId: id(plan, "Pruebas de integración"), type: "SS", lagMinutes: 0 });
+    plan.commitments = [
+      { id: "c1", name: "Entrega del jueves", taskId: id(plan, "Entrega del jueves"), promised: PROMISED, protected: false },
+      { id: "c2", name: "Inventario", taskId: id(plan, "Inventario"), promised: "2027-01-18T18:00", protected: true },
+    ];
+    return { plan, ana, beto };
+  }
+
+  it("VS-14 a hand-over that drags a task of another project onto Beto's free hours: «keeps the date» and the end are the plan as handed over, read again", () => {
+    const { plan, ana, beto } = dragged();
+    const before = forecast(plan, NOW);
+    expect(before.result.tasks[id(plan, "Ajustes")]!.start).toBe("2027-01-15T09:00");
+    expect(before.result.tasks[id(plan, "Pruebas de integración")]!.start).toBe("2027-01-15T09:00");
+    const a = open(assess(plan, plan.commitments![0]!, NOW));
+    expect(a.people).toEqual([{ resourceId: ana, needMinutes: 6 * H, freeMinutes: 0, gapMinutes: 6 * H }]);
+    // Every way out that is offered, applied and read again whole, says the same: same date kept or not, same end.
+    for (const o of a.options) {
+      if (o.kind !== "reassign" && o.kind !== "share") continue;
+      const trial = applyOption(plan, "c1", o);
+      expect(protectedIntact(plan, trial, NOW, "c1")).toBe(true);
+      const b = assess(trial, trial.commitments![0]!, NOW);
+      expect(b.status === "on_track").toBe(o.keepsPromise);
+      if (b.status === "on_track" || b.status === "at_risk") expect(b.firstViable).toBe(o.finish);
+    }
+    // And the hand-over in question: with «Pruebas» on his Thursday, Beto cannot also do «Ajustes» by 18:00.
+    const hand = a.options.find((o) => o.kind === "reassign" && o.toId === beto);
+    expect(hand?.keepsPromise ?? false).toBe(false);
+    const trial = applyOption(plan, "c1", { kind: "reassign", taskId: id(plan, "Ajustes"), fromId: ana, toId: beto, minutes: 6 * H, started: false, decideBy: NOW, decideByOnPlan: NOW, window: null, finish: PROMISED, keepsPromise: true });
+    const tf = forecast(trial, NOW);
+    expect(tf.result.tasks[id(plan, "Pruebas de integración")]!.start).toBe("2027-01-14T09:00");
+    const b = open(assess(trial, trial.commitments![0]!, NOW));
+    expect(b.status).toBe("at_risk");
+    expect(b.people).toEqual([{ resourceId: beto, needMinutes: 6 * H, freeMinutes: 0, gapMinutes: 6 * H }]);
   });
 });
