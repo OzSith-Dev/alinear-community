@@ -13,3 +13,6 @@ amplify.local.json
 test-results/
 
 /amplify.local.json
+
+# Design notes kept out of the repository
+/*.pdf
