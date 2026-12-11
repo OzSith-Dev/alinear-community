@@ -196,6 +196,7 @@ npm run test:e2e     # browser tests of the built app (once: npx playwright inst
 npm run demo:engine  # the engine on its acceptance cases, in the terminal
 npm run demo:vigia   # Vigía on its worked case: the gap, the ways out and the last moment to decide
 npm run demo:gains   # Vigía's suggestions to deliver sooner on their worked case: add a person or reorder
+npm run demo:question   # Vigía's question that changes the plan: both answers of a client's approval, tried on copies
 ```
 
 Without a backend the app runs in local mode, which is the full product minus accounts. To run with the backend

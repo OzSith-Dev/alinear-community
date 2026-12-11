@@ -738,6 +738,12 @@ div.plan-cell { cursor: default; }
 .vg-options .solution.weak { background: var(--line-soft); }
 .vg-options .solution .pill { margin-top: 4px; }
 .vg-kept { margin: 2px 0 0; color: var(--muted); }
+.vg-question { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px dashed var(--line); border-radius: var(--r-m); }
+.vg-question h4 { margin: 0; }
+.vg-question h4 svg, .vg-question-same svg { vertical-align: -2px; }
+.vg-question p { margin: 0; }
+.vg-question .solution { align-items: flex-start; }
+.vg-question-same { margin: 0; color: var(--muted); }
 .vg-left summary { cursor: pointer; font-size: 13px; color: var(--muted); }
 .vg-left table { margin-top: 6px; }
 .vg-hours { width: 74px; }
