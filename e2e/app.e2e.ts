@@ -148,7 +148,8 @@ test("a task waits for the previous one of the same person, and runs in parallel
   await link.fill(`${n}SS+1d`);
   await link.press("Enter");
   await expect(link).toHaveValue(`${n}SS+1d`);
-  expect(await startOf(two)).not.toBe(await startOf(one));
+  // The cell shows what was typed at once; the dates follow when the plan is worked out again.
+  await expect.poll(async () => (await startOf(two)) !== (await startOf(one))).toBe(true);
   await link.fill(`${n}XX`);
   await link.press("Enter");
   await expect(page.locator(".notice")).toContainText("as in Project");
