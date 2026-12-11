@@ -103,6 +103,8 @@ export interface Plan {
    * no entry here has no known origin and is treated as a must until somebody says otherwise.
    */
   startKinds?: Record<string, StartKind>;
+  /** Answers the plan is still waiting for, each tied to a promised date (see vigia-question.ts). */
+  questions?: PlanQuestion[];
   /** A fixed "now" (local date-time) for a demonstration plan; absent in real plans, which use the clock. */
   demoNow?: string;
   /** Counter for new ids. */
@@ -117,6 +119,25 @@ export interface Commitment {
   promised: string;
   /** A protected commitment is never moved by an option proposed for another one. */
   protected: boolean;
+}
+
+/**
+ * Something the plan waits for and nobody on the team decides: whether `taskId` (a task or a milestone, such as a
+ * client's approval) can start by `threshold` or only later. Vigía tries both answers on copies of the plan and asks
+ * only when they lead to different recommendations for the commitment. All dates are local date-times of the plan.
+ */
+export interface PlanQuestion {
+  id: string;
+  /** The promised date the answer may change. */
+  commitmentId: string;
+  /** What is awaited: its earliest start is what each answer sets, on a copy. */
+  taskId: string;
+  /** "Before": it happens by this moment at the latest. */
+  threshold: string;
+  /** "After": the moment it is simulated at when it does not happen by the threshold (the next real chance). */
+  otherwise: string;
+  /** The question as it is put to the lead; without it, it is worded from the name of the task. */
+  text?: string;
 }
 
 export type StartKind = "must" | "flexible";

@@ -7,6 +7,7 @@ import type { Plan } from "./model.ts";
 import { assessAll, canPromise, type Assessment } from "./vigia.ts";
 import { alertsFor, type AlertDraft } from "./vigia-alerts.ts";
 import { gainHolds, gains, keptStarts, type Gain, type GainHold, type KeptStart } from "./vigia-gains.ts";
+import { tryQuestions, type QuestionResult } from "./vigia-question.ts";
 
 export type VigiaJob =
   | { kind: "screen"; plan: Plan; now: string }
@@ -22,6 +23,8 @@ export interface VigiaScreen {
   holds: GainHold[];
   starts: KeptStart[];
   alerts: AlertDraft[];
+  /** The open questions of the plan, each with its two answers tried on copies. */
+  questions: QuestionResult[];
   /** Milliseconds it took, for the record. */
   ms: number;
 }
@@ -38,6 +41,7 @@ export function runJob(job: VigiaJob): VigiaResult {
     gains: gains(job.plan, job.now, assessments),
     starts: keptStarts(job.plan, job.now),
     alerts: alertsFor(job.plan, job.now),
+    questions: tryQuestions(job.plan, job.now),
     ms: Date.now() - t,
   };
 }

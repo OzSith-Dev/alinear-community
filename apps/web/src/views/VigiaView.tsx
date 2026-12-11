@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
-import { ArrowRight, CalendarCheck, CalendarClock, GitFork, ListRestart, Rocket, CircleCheck, CircleHelp, Clock, Lock, ShieldCheck, Telescope, Trash2, TriangleAlert, UserRoundCog, UserRoundPlus } from "lucide-react";
+import { ArrowRight, CalendarCheck, CalendarClock, GitFork, ListRestart, Rocket, CircleCheck, CircleHelp, Clock, Lock, MessageCircleQuestion, ShieldCheck, Telescope, Trash2, TriangleAlert, UserRoundCog, UserRoundPlus } from "lucide-react";
 import { type Lang, type T } from "../i18n.ts";
 import { addCommitment, hoursText, markStart, parseHours, removeCommitment, rowsOf, setRemaining, type Commitment, type Plan, type StartKind } from "../model.ts";
 import type { PlanStore } from "../store.ts";
 import { todayLocal } from "../timeline.ts";
 import { approve as approveOn, endOfDay, scopeLeaves, type Assessment, type Missing, type Option } from "../vigia.ts";
 import { vigiaCase } from "../vigia-case.ts";
+import type { AnswerId, QuestionResult, Scenario } from "../vigia-question.ts";
+import { questionCase } from "../vigia-question-case.ts";
 import { applyGain, workingMinutes, type Gain } from "../vigia-gains.ts";
 import { useVigiaJob, type VigiaState } from "../vigia-client.ts";
 import type { VigiaAsk, VigiaScreen } from "../vigia-work.ts";
@@ -53,6 +55,9 @@ export function VigiaView({ store, vigia, now, t, lang, onGoTo }: { store: PlanS
   const better = shown?.result.gains ?? [];
   const held = shown?.result.holds ?? [];
   const starts = shown?.result.starts ?? [];
+  const questions = shown?.result.questions ?? [];
+  // The answer being tried lives on this screen only: it is never written to the plan.
+  const [tried, setTried] = useState<Record<string, AnswerId>>({});
   const addGain = (g: Gain) => {
     let ok = false;
     apply((d) => { ok = applyGain(d, g, clockNow(d)); if (!ok) return false; });
@@ -161,6 +166,61 @@ export function VigiaView({ store, vigia, now, t, lang, onGoTo }: { store: PlanS
     </dl>
   );
 
+  // ---- the question that changes the plan ----
+  /** The date a scenario leads to, said in full: kept, kept only with a change, or moved. */
+  const deliveryText = (s: Scenario, promised: string): string => {
+    const r = s.recommendation;
+    if (r.kind === "keep") return whenText(lang, r.delivery);
+    if (r.kind === "option") return t("vgQDateWithOption", { date: whenText(lang, r.delivery), viable: s.viable ? whenText(lang, s.viable) : "—" });
+    if (r.kind === "move_date" && r.delivery) return whenText(lang, r.delivery);
+    return s.viable ? whenText(lang, s.viable) : whenText(lang, promised);
+  };
+  const scenarioLines = (s: Scenario, promised: string) => {
+    const r = s.recommendation, why = s.reason;
+    return (
+      <>
+        <span className="small block" data-part="viable">{s.viable === null ? t("vgQViableNone") : s.viable > promised ? t("vgQViableMoves", { date: whenText(lang, s.viable), promised: whenText(lang, promised) }) : s.viable === promised ? t("vgQViableKeeps", { date: whenText(lang, promised) }) : t("vgQViableEarly", { date: whenText(lang, s.viable), promised: whenText(lang, promised) })}</span>
+        <span className="small block" data-part="reason">{why.kind === "fits" ? t("vgQReasonFits", { need: hoursText(why.needMinutes), free: hoursText(why.freeMinutes) })
+          : why.kind === "short" ? t("vgQReasonShort", { gap: hoursText(why.gapMinutes), people: names(why.people.map((p) => p.resourceId)), need: hoursText(why.needMinutes), free: hoursText(why.freeMinutes) })
+          : why.kind === "links" ? t("vgQReasonLinks", { date: whenText(lang, why.linkedFinish) }) : t("vgQReasonUnknown")}</span>
+        <span className="small block" data-part="recommendation">{r.kind === "keep" ? t("vgQRecKeep")
+          : r.kind === "option" ? t("vgQRecOption", { date: whenText(lang, r.delivery), option: optionText(r.option), until: whenText(lang, r.option.kind === "reassign" || r.option.kind === "share" ? r.option.decideBy : now) })
+          : r.kind === "move_date" ? (r.delivery ? t("vgQRecMove", { date: whenText(lang, r.delivery) }) : t("vgQRecMoveNone")) : t("vgQRecUpdate")}</span>
+      </>
+    );
+  };
+  const questionBlock = (q: QuestionResult) => {
+    const id = q.question.id;
+    const gate = task.get(q.question.taskId)?.name || "—";
+    if (!q.ask) return <p key={id} className="small vg-question-same" data-question={id} data-state="same"><CircleCheck size={13} /> {t("vgQSame", { task: gate, date: whenText(lang, q.question.threshold) })}</p>;
+    const answer = tried[id] ?? null;
+    return (
+      <div key={id} className="vg-question" data-question={id} data-state={answer ?? "open"}>
+        <h4><MessageCircleQuestion size={13} /> {t("vgQTitle")}</h4>
+        <p className="vg-line">{q.question.text || t("vgQGeneric", { task: gate, date: whenText(lang, q.question.threshold) })}</p>
+        <p className="small">{t("vgQWhy")}</p>
+        <div className="vg-options">
+          {([q.before, q.after] as const).filter((s) => answer === null || s.answer === answer).map((s) => (
+            <div key={s.answer} className={`solution${s.fits ? "" : " weak"}`} data-answer={s.answer}>
+              <div>
+                <strong>{t(s.answer === "before" ? "vgQYes" : "vgQNo")}: {t(s.answer === "before" ? "vgQBeforeAt" : "vgQAfterAt", { date: whenText(lang, s.gateAt) })}</strong>
+                {scenarioLines(s, q.promised)}
+                {answer !== null && <span className="pill ok">{t("vgQTried")}</span>}
+              </div>
+              {answer === null
+                ? <button type="button" className="btn" onClick={() => setTried((x) => ({ ...x, [id]: s.answer }))}>{t("vgQTry")}</button>
+                : <button type="button" className="btn" onClick={() => setTried((x) => { const { [id]: _gone, ...rest } = x; return rest; })}>{t("vgQAgain")}</button>}
+            </div>
+          ))}
+        </div>
+        <p className="vg-deadline" data-part="date">{answer === null
+          ? t("vgQDateCond", { yes: deliveryText(q.before, q.promised), no: deliveryText(q.after, q.promised) })
+          : t("vgQDateAnswered", { date: deliveryText(answer === "before" ? q.before : q.after, q.promised) })}</p>
+        <p className="small muted">{t("vgQNothingSaved")} {t("vgQSavedAssumes", { date: whenText(lang, task.get(q.question.taskId)?.startNoEarlierThan ?? q.question.threshold) })}</p>
+      </div>
+    );
+  };
+
   const verdict = (a: Assessment, promised: string) => {
     if (a.status === "done") return <p className="vg-line ok"><CircleCheck size={15} /> {t("vgDone")}</p>;
     if (a.status === "needs_update") return (
@@ -204,7 +264,8 @@ export function VigiaView({ store, vigia, now, t, lang, onGoTo }: { store: PlanS
 
       {commitments.length === 0 && (
         <div className="all-good"><ShieldCheck size={22} /><div><strong>{t("vgEmpty")}</strong><p>{t("vgEmptyBody")}</p>
-          <button type="button" className="btn edit-only" onClick={() => { if (window.confirm(t("vgCaseConfirm"))) replace(vigiaCase(lang).plan); }}>{t("vgCaseLoad")}</button></div></div>
+          <button type="button" className="btn edit-only" onClick={() => { if (window.confirm(t("vgCaseConfirm"))) replace(vigiaCase(lang).plan); }}>{t("vgCaseLoad")}</button>{" "}
+          <button type="button" className="btn edit-only" onClick={() => { if (window.confirm(t("vgCaseConfirm"))) replace(questionCase(lang).plan); }}>{t("vgCaseQuestionLoad")}</button></div></div>
       )}
 
       {results.map(({ c, a }) => {
@@ -212,16 +273,20 @@ export function VigiaView({ store, vigia, now, t, lang, onGoTo }: { store: PlanS
         const target = task.get(c.taskId);
         const best = a.status === "at_risk" ? a.options.find((o) => o.keepsPromise) : undefined;
         const first = best && (best.kind === "reassign" || best.kind === "share") ? best : undefined;
+        const mine = questions.filter((q) => q.question.commitmentId === c.id);
+        // While an answer that changes the recommendation is still to come, the date is not a firm one.
+        const waiting = mine.some((q) => q.ask && !tried[q.question.id]);
         return (
-          <section key={c.id} className={`vg-card ${tone}`} data-commitment={c.id}>
+          <section key={c.id} className={`vg-card ${waiting && tone === "fine" ? "ask" : tone}`} data-commitment={c.id} data-date={waiting ? "conditional" : "firm"}>
             <header>
               <div>
-                <span className="vg-kicker">{tone === "risk" ? t("vgStillInTime") : tone === "late" ? t("vgNoWayOut") : tone === "ask" ? t("vgAsk") : a.status === "done" ? t("vgDoneShort") : t("vgFine")}</span>
+                <span className="vg-kicker">{waiting && tone === "fine" ? t("vgQKicker") : tone === "risk" ? t("vgStillInTime") : tone === "late" ? t("vgNoWayOut") : tone === "ask" ? t("vgAsk") : a.status === "done" ? t("vgDoneShort") : t("vgFine")}</span>
                 <h3>{target?.name || c.name || "—"}</h3>
-                <span className="small"><CalendarCheck size={12} /> {t("vgPromised")}: {whenText(lang, c.promised)}{c.protected && <> · <Lock size={11} /> {t("vgProtected")}</>}</span>
+                <span className="small"><CalendarCheck size={12} /> {t("vgPromised")}: {whenText(lang, c.promised)}{waiting && <> · <em>{t("vgQConditional")}</em></>}{c.protected && <> · <Lock size={11} /> {t("vgProtected")}</>}</span>
               </div>
               <button type="button" className="icon-btn danger" title={t("vgRemove")} aria-label={t("vgRemove")} onClick={() => apply((d) => removeCommitment(d, c.id))}><Trash2 size={15} /></button>
             </header>
+            {mine.map(questionBlock)}
             {tone === "risk" && first && windowLines(first)}
             {verdict(a, c.promised)}
             {a.status === "at_risk" && (

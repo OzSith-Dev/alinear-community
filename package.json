@@ -18,6 +18,7 @@
     "demo:engine": "node --experimental-strip-types packages/scheduling/demo/demo.ts",
     "demo:vigia": "node --experimental-strip-types scripts/vigia-demo.ts",
     "demo:gains": "node --experimental-strip-types scripts/vigia-gains-demo.ts",
+    "demo:question": "node --experimental-strip-types scripts/vigia-question-demo.ts",
     "test:e2e": "playwright test"
   },
   "devDependencies": {
