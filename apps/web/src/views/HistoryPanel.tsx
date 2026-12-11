@@ -12,11 +12,11 @@ const LABEL: Record<Change["k"], Key> = {
   person_renamed: "hPersonRenamed", person_capacity: "hPersonCapacity", person_email: "hPersonEmail", person_profile: "hPersonProfile", reserve_set: "hReserve", absence_added: "hAbsenceAdded",
   absence_removed: "hAbsenceRemoved", time_logged: "hTimeLogged", time_removed: "hTimeRemoved", settings: "hSettings", baseline_set: "hBaselineSet",
   baseline_cleared: "hBaselineCleared", commitment_added: "hCommitAdded", commitment_removed: "hCommitRemoved", commitment_date: "hCommitDate",
-  remaining_set: "hRemaining",
+  remaining_set: "hRemaining", question_added: "hQuestionAdded", question_removed: "hQuestionRemoved",
 };
 const TONE: Partial<Record<Change["k"], string>> = {
-  project_added: "add", task_added: "add", person_added: "add", absence_added: "add", time_logged: "add",
-  project_removed: "del", task_removed: "del", person_removed: "del", absence_removed: "del", time_removed: "del",
+  project_added: "add", task_added: "add", person_added: "add", absence_added: "add", time_logged: "add", question_added: "add",
+  project_removed: "del", task_removed: "del", person_removed: "del", absence_removed: "del", time_removed: "del", question_removed: "del",
 };
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 

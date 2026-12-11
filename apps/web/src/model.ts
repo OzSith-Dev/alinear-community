@@ -555,6 +555,7 @@ function dropTasks(plan: Plan, gone: Set<string>): void {
   if (plan.timeLog) plan.timeLog = plan.timeLog.filter((e) => !gone.has(e.taskId));
   if (plan.commitments) { plan.commitments = plan.commitments.filter((c) => !gone.has(c.taskId)); if (!plan.commitments.length) delete plan.commitments; }
   if (plan.remaining) { for (const id of gone) delete plan.remaining[id]; if (!Object.keys(plan.remaining).length) delete plan.remaining; }
+  pruneQuestions(plan);
 }
 
 // ------------------------------------------------------------------ commitments (Vigía)
@@ -574,6 +575,78 @@ export function removeCommitment(plan: Plan, id: string): void {
   if (!plan.commitments) return;
   plan.commitments = plan.commitments.filter((c) => c.id !== id);
   if (!plan.commitments.length) delete plan.commitments;
+  pruneQuestions(plan);
+}
+
+// ------------------------------------------------------------------ questions (Vigía)
+
+export const MAX_QUESTIONS = 20;
+export const MAX_QUESTION_TEXT = 200;
+
+/** What the lead fills in to add a question; the moments are local date-times of the plan ("2027-01-12T14:00"). */
+export interface QuestionDraft { commitmentId: string; taskId: string; threshold: string; otherwise: string; text?: string }
+
+export type QuestionError =
+  /** No such promised date in the plan. */
+  | "commitment"
+  /** No such task or milestone, it is a section, or it is already done. */
+  | "task"
+  /** The first moment is missing or is not a date and time. */
+  | "threshold"
+  /** The second moment is missing or is not a date and time. */
+  | "otherwise"
+  /** The second moment is not later than the first. */
+  | "order"
+  /** The wording is longer than MAX_QUESTION_TEXT. */
+  | "text"
+  /** That promised date already has a question about that task. */
+  | "duplicate"
+  | "limit";
+
+const isLocalDateTime = (x: unknown): x is string => typeof x === "string" && /^\d{4}-\d{2}-\d{2}T([01]\d|2[0-3]):[0-5]\d$/.test(x) && isLocalDate(x.slice(0, 10));
+
+/** The tasks and milestones a question can wait for: still to be done, and not a section. */
+export function awaitable(plan: Plan): Task[] {
+  return plan.input.tasks.filter((t) => t.kind !== "summary" && (t.percentComplete ?? 0) < 100);
+}
+
+/** Why a question cannot be added as it is filled in, or null when it can. The first thing wrong, in the order of the form. */
+export function questionError(plan: Plan, draft: QuestionDraft): QuestionError | null {
+  if (!plan.commitments?.some((c) => c.id === draft.commitmentId)) return "commitment";
+  if (!awaitable(plan).some((t) => t.id === draft.taskId)) return "task";
+  if ((draft.text ?? "").trim().length > MAX_QUESTION_TEXT) return "text";
+  if (!isLocalDateTime(draft.threshold)) return "threshold";
+  if (!isLocalDateTime(draft.otherwise)) return "otherwise";
+  if (draft.otherwise <= draft.threshold) return "order";
+  if (plan.questions?.some((q) => q.commitmentId === draft.commitmentId && q.taskId === draft.taskId)) return "duplicate";
+  if ((plan.questions?.length ?? 0) >= MAX_QUESTIONS) return "limit";
+  return null;
+}
+
+/** Adds a question to the plan. Returns its id, or null when `questionError` says it cannot be added. */
+export function addQuestion(plan: Plan, draft: QuestionDraft): string | null {
+  if (questionError(plan, draft) !== null) return null;
+  const id = nextId(plan, "q");
+  const text = (draft.text ?? "").trim();
+  (plan.questions ??= []).push({ id, commitmentId: draft.commitmentId, taskId: draft.taskId, threshold: draft.threshold, otherwise: draft.otherwise, ...(text ? { text } : {}) });
+  return id;
+}
+
+export function removeQuestion(plan: Plan, id: string): boolean {
+  const before = plan.questions?.length ?? 0;
+  if (!plan.questions) return false;
+  plan.questions = plan.questions.filter((q) => q.id !== id);
+  const removed = plan.questions.length < before;
+  if (!plan.questions.length) delete plan.questions;
+  return removed;
+}
+
+/** Drops the questions left without their promised date or without the task they wait for. */
+function pruneQuestions(plan: Plan): void {
+  if (!plan.questions) return;
+  const tasks = new Set(plan.input.tasks.map((t) => t.id)), kept = new Set((plan.commitments ?? []).map((c) => c.id));
+  plan.questions = plan.questions.filter((q) => tasks.has(q.taskId) && kept.has(q.commitmentId));
+  if (!plan.questions.length) delete plan.questions;
 }
 
 /** The hours a person says are left on a task, on a date. A negative or missing value removes the estimate. */

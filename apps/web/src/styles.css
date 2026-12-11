@@ -744,6 +744,16 @@ div.plan-cell { cursor: default; }
 .vg-question p { margin: 0; }
 .vg-question .solution { align-items: flex-start; }
 .vg-question-same { margin: 0; color: var(--muted); }
+.vg-question h4 { display: flex; align-items: center; gap: 6px; }
+.vg-question h4 .icon-btn { margin-left: auto; }
+.vg-qfields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; margin-top: 8px; }
+.vg-qfields label { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.vg-qfields .wide { grid-column: 1 / -1; }
+.vg-qfields select, .vg-qfields input { width: 100%; }
+.vg-qfields [aria-invalid="true"] { border-color: var(--bad); }
+.vg-qfields p { margin: 0; }
+.vg-qactions { display: flex; gap: 8px; }
+@media (max-width: 640px) { .vg-qfields { grid-template-columns: 1fr; } }
 .vg-left summary { cursor: pointer; font-size: 13px; color: var(--muted); }
 .vg-left table { margin-top: 6px; }
 .vg-hours { width: 74px; }

@@ -18,7 +18,8 @@ export type ChangeKind =
   | "absence_added" | "absence_removed"
   | "time_logged" | "time_removed"
   | "settings" | "baseline_set" | "baseline_cleared"
-  | "commitment_added" | "commitment_removed" | "commitment_date" | "remaining_set";
+  | "commitment_added" | "commitment_removed" | "commitment_date" | "remaining_set"
+  | "question_added" | "question_removed";
 
 /** `what` is the thing changed (a task, a person…); `from` and `to` its value before and after, when it has one. */
 export interface Change { k: ChangeKind; what: string; from?: string; to?: string }
@@ -126,6 +127,10 @@ export function diffPlans(a: Plan, b: Plan): Change[] {
     else if (old.promised !== c.promised) add("commitment_date", tb.get(c.taskId)?.name ?? c.name, old.promised.slice(0, 10), c.promised.slice(0, 10));
   }
   for (const c of a.commitments ?? []) if (!cb.has(c.id) && tb.has(c.taskId)) add("commitment_removed", ta.get(c.taskId)?.name ?? c.name);
+  // A question reads as the task it waits for; one that goes with its task or its promised date is not told twice.
+  const qa = byId(a.questions ?? []), qb = byId(b.questions ?? []);
+  for (const q of b.questions ?? []) if (!qa.has(q.id)) add("question_added", tb.get(q.taskId)?.name ?? "?", undefined, q.threshold.slice(0, 10));
+  for (const q of a.questions ?? []) if (!qb.has(q.id) && tb.has(q.taskId) && cb.has(q.commitmentId)) add("question_removed", ta.get(q.taskId)?.name ?? "?");
   for (const [id, est] of Object.entries(b.remaining ?? {})) {
     const old = a.remaining?.[id];
     if (tb.has(id) && (!old || old.minutes !== est.minutes)) add("remaining_set", tb.get(id)!.name, old ? hoursText(old.minutes) : "", hoursText(est.minutes));
@@ -154,7 +159,7 @@ const KINDS = new Set<string>([
   "plan_renamed", "project_added", "project_removed", "project_renamed", "project_start", "task_added", "task_removed", "task_renamed",
   "task_hours", "task_progress", "task_people", "task_after", "task_moved", "task_milestone", "task_dates", "tasks_reordered", "person_added",
   "person_removed", "person_renamed", "person_capacity", "person_email", "absence_added", "absence_removed", "time_logged", "time_removed",
-  "settings", "baseline_set", "baseline_cleared", "commitment_added", "commitment_removed", "commitment_date", "remaining_set",
+  "settings", "baseline_set", "baseline_cleared", "commitment_added", "commitment_removed", "commitment_date", "remaining_set", "question_added", "question_removed",
 ]);
 
 /** Reads changes back from storage, dropping anything this version does not know how to show. */

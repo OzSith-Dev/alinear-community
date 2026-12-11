@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { ArrowRight, CalendarCheck, CalendarClock, GitFork, ListRestart, Rocket, CircleCheck, CircleHelp, Clock, Lock, MessageCircleQuestion, ShieldCheck, Telescope, Trash2, TriangleAlert, UserRoundCog, UserRoundPlus } from "lucide-react";
 import { type Lang, type T } from "../i18n.ts";
-import { addCommitment, hoursText, markStart, parseHours, removeCommitment, rowsOf, setRemaining, type Commitment, type Plan, type StartKind } from "../model.ts";
+import { MAX_QUESTION_TEXT, addCommitment, addQuestion, awaitable, hoursText, markStart, parseHours, questionError, removeCommitment, removeQuestion, rowsOf, setRemaining, type Commitment, type Plan, type QuestionDraft, type QuestionError, type StartKind } from "../model.ts";
 import type { PlanStore } from "../store.ts";
 import { todayLocal } from "../timeline.ts";
 import { approve as approveOn, endOfDay, scopeLeaves, type Assessment, type Missing, type Option } from "../vigia.ts";
@@ -168,6 +168,31 @@ export function VigiaView({ store, vigia, now, t, lang, onGoTo }: { store: PlanS
   );
 
   // ---- the question that changes the plan ----
+  // The form to add one. What is typed lives here until it is saved; saving goes through the plan like any other change.
+  const EMPTY: QuestionDraft = { commitmentId: "", taskId: "", threshold: "", otherwise: "", text: "" };
+  const [form, setForm] = useState<QuestionDraft | null>(null);
+  const [formError, setFormError] = useState<QuestionError | null>(null);
+  const waitFor = useMemo(() => { const ok = new Set(awaitable(plan).map((x) => x.id)); return plan.input.projects.map((p) => ({ project: p.name, rows: rowsOf(plan.input, p.id).filter((r) => ok.has(r.task.id)) })).filter((g) => g.rows.length > 0); }, [plan]);
+  const edit = (patch: Partial<QuestionDraft>) => { setForm((f) => (f ? { ...f, ...patch } : f)); setFormError(null); };
+  const closeForm = () => { setForm(null); setFormError(null); };
+  const saveQuestion = () => {
+    if (!form) return;
+    // Checked against the plan as it is at the click, and again inside the change itself.
+    const wrong = questionError(plan, form);
+    if (wrong) { setFormError(wrong); return; }
+    let ok = false;
+    apply((d) => { ok = addQuestion(d, form) !== null; if (!ok) return false; });
+    if (!ok) return;
+    closeForm();
+    setNotice(t("vgQFormSaved"));
+  };
+  const dropQuestion = (id: string) => {
+    apply((d) => { if (!removeQuestion(d, id)) return false; });
+    setTried((x) => { const { [id]: _gone, ...rest } = x; return rest; });
+    setNotice(t("vgQFormRemoved"));
+  };
+  const errorText = (e: QuestionError): string => (e === "commitment" ? t("vgQErrCommitment") : e === "task" ? t("vgQErrTask") : e === "threshold" ? t("vgQErrThreshold") : e === "otherwise" ? t("vgQErrOtherwise")
+    : e === "order" ? t("vgQErrOrder") : e === "text" ? t("vgQErrText", { n: MAX_QUESTION_TEXT }) : e === "duplicate" ? t("vgQErrDuplicate") : t("vgQErrLimit"));
   /** The date a scenario leads to, said in full: kept, kept only with a change, or moved. */
   const deliveryText = (s: Scenario, promised: string): string => {
     const r = s.recommendation;
@@ -193,11 +218,13 @@ export function VigiaView({ store, vigia, now, t, lang, onGoTo }: { store: PlanS
   const questionBlock = (q: QuestionResult) => {
     const id = q.question.id;
     const gate = task.get(q.question.taskId)?.name || "—";
-    if (!q.ask) return <p key={id} className="small vg-question-same" data-question={id} data-state="same"><CircleCheck size={13} /> {t("vgQSame", { task: gate, date: whenText(lang, q.question.threshold) })}</p>;
+    if (!q.ask) return <p key={id} className="small vg-question-same" data-question={id} data-state="same"><CircleCheck size={13} /> {t("vgQSame", { task: gate, date: whenText(lang, q.question.threshold) })}{" "}
+      <button type="button" className="link edit-only" onClick={() => dropQuestion(id)}>{t("vgQFormRemove")}</button></p>;
     const answer = tried[id] ?? null;
     return (
       <div key={id} className="vg-question" data-question={id} data-state={answer ?? "open"}>
-        <h4><MessageCircleQuestion size={13} /> {t("vgQTitle")}</h4>
+        <h4><MessageCircleQuestion size={13} /> {t("vgQTitle")}
+          <button type="button" className="icon-btn danger" title={t("vgQFormRemove")} aria-label={t("vgQFormRemove")} onClick={() => dropQuestion(id)}><Trash2 size={13} /></button></h4>
         <p className="vg-line">{q.question.text || t("vgQGeneric", { task: gate, date: whenText(lang, q.question.threshold) })}</p>
         <p className="small">{t("vgQWhy")}</p>
         <div className="vg-options">
@@ -217,7 +244,7 @@ export function VigiaView({ store, vigia, now, t, lang, onGoTo }: { store: PlanS
         {answer === null
           ? <p className="vg-deadline" data-part="date">{t("vgQDateCond", { yes: deliveryText(q.before, q.promised), no: deliveryText(q.after, q.promised) })}</p>
           : <p className="vg-deadline" data-part="date" data-hypothetical={answer}>{t("vgQDateAnswered", { date: deliveryText(answer === "before" ? q.before : q.after, q.promised) })} <span className="small block">{t("vgQStillConditional")}</span></p>}
-        <p className="small muted">{t("vgQNothingSaved")} {t("vgQSavedAssumes", { date: whenText(lang, task.get(q.question.taskId)?.startNoEarlierThan ?? q.question.threshold) })}</p>
+        <p className="small muted">{t("vgQNothingSaved")} {task.get(q.question.taskId)?.startNoEarlierThan ? t("vgQSavedAssumes", { date: whenText(lang, task.get(q.question.taskId)!.startNoEarlierThan!) }) : t("vgQSavedNoStart", { task: gate })}</p>
       </div>
     );
   };
@@ -409,6 +436,43 @@ export function VigiaView({ store, vigia, now, t, lang, onGoTo }: { store: PlanS
           )}
         </section>
       )}
+
+      <section className="panel vg-ask vg-qform edit-only" data-form={form ? "open" : "closed"}>
+        <div className="panel-head"><h3><MessageCircleQuestion size={16} /> {t("vgQFormTitle")}</h3></div>
+        <p className="small">{t("vgQFormLead")}</p>
+        {commitments.length === 0
+          ? <p className="small vg-none">{t("vgQFormNeedsCommitment")}</p>
+          : !form
+          ? <button type="button" className="btn" onClick={() => { setForm({ ...EMPTY, commitmentId: commitments.length === 1 ? commitments[0]!.id : "" }); setFormError(null); }}>{t("vgQFormOpen")}</button>
+          : (
+            <form className="vg-qfields" noValidate onSubmit={(e) => { e.preventDefault(); saveQuestion(); }}>
+              <label><span className="small">{t("vgQFormCommitment")}</span>
+                <select className="cell boxed" value={form.commitmentId} aria-invalid={formError === "commitment"} onChange={(e) => edit({ commitmentId: e.target.value })}>
+                  <option value="">—</option>
+                  {commitments.map((c) => <option key={c.id} value={c.id}>{task.get(c.taskId)?.name || c.name || "—"} · {whenText(lang, c.promised)}</option>)}
+                </select></label>
+              <label><span className="small">{t("vgQFormTask")}</span>
+                <select className="cell boxed" value={form.taskId} aria-invalid={formError === "task"} onChange={(e) => edit({ taskId: e.target.value })}>
+                  <option value="">—</option>
+                  {waitFor.map((g) => (
+                    <optgroup key={g.project} label={g.project}>{g.rows.map((r) => <option key={r.task.id} value={r.task.id}>{`${"  ".repeat(r.depth)}${r.task.name || "—"}${r.task.kind === "milestone" ? ` (${t("vgQFormMilestone")})` : ""}`}</option>)}</optgroup>
+                  ))}
+                </select></label>
+              <label className="wide"><span className="small">{t("vgQFormText")}</span>
+                <input type="text" className="cell boxed" value={form.text ?? ""} aria-invalid={formError === "text"} onChange={(e) => edit({ text: e.target.value })} />
+                <span className="small muted">{t("vgQFormTextHint", { generic: t("vgQGeneric", { task: task.get(form.taskId)?.name || "…", date: form.threshold ? whenText(lang, form.threshold) : "…" }) })}</span></label>
+              <label><span className="small">{t("vgQFormThreshold")}</span>
+                <input type="datetime-local" className="cell boxed" value={form.threshold} aria-invalid={formError === "threshold"} onChange={(e) => edit({ threshold: e.target.value.slice(0, 16) })} /></label>
+              <label><span className="small">{t("vgQFormOtherwise")}</span>
+                <input type="datetime-local" className="cell boxed" value={form.otherwise} aria-invalid={formError === "otherwise" || formError === "order"} onChange={(e) => edit({ otherwise: e.target.value.slice(0, 16) })} /></label>
+              {formError && <p className="small bad wide" role="alert" data-error={formError}>{errorText(formError)}</p>}
+              <div className="wide vg-qactions">
+                <button type="submit" className="btn primary" disabled={stale}>{t("vgQFormSave")}</button>
+                <button type="button" className="btn" onClick={closeForm}>{t("vgQFormCancel")}</button>
+              </div>
+            </form>
+          )}
+      </section>
 
       <section className="panel vg-ask edit-only">
         <div className="panel-head"><h3><CircleHelp size={16} /> {t("vgAskTitle")}</h3></div>

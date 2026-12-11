@@ -22,6 +22,18 @@ only when the two answers lead to different recommendations for the promised dat
   closed.
 - A question is closed when the awaited task is marked as done or its commitment is removed.
 
+## Adding a question
+
+In the Vigía tab, "Add a question that changes the plan" (shown to whoever can edit the plan, once a date is
+promised). The form asks for the promised date it may change, the task or milestone awaited (only what is not done
+yet; never a section), the wording (optional: left empty, it is worded from the task in the reader's language) and
+the two moments, "yes, by" and "no, simulated at", the second later than the first. What is wrong is named one thing
+at a time and nothing is saved until all of it holds. The same promised date cannot ask twice about the same task.
+
+Saving is a change of the plan like any other (`addQuestion` in `model.ts`): it is saved with the plan, can be
+undone and is told in the history. A plan saved before questions existed simply gains the `questions` field. A
+question is removed with its own button, or goes with its promised date or with the task it waits for.
+
 ## The worked case (invented data)
 
 Tuesday 12 January 2027, 09:00. "Friday delivery" is promised for Friday at 16:00. Ana builds the screens (20 h) and
@@ -45,10 +57,13 @@ In the app: Vigía tab, with no promised dates, "Example: the question that chan
 
 `apps/web/src/vigia-question.test.ts` VQ-01..VQ-09 (both answers, the case where the recommendation is the same,
 repeating without changing the plan, closing the question) and `e2e/vigia-question.e2e.ts` in the browser.
+The form: `apps/web/src/vigia-question-form.test.ts` VQF-01..VQF-08 and `e2e/vigia-question-form.e2e.ts` (create,
+cancel, each validation, kept after a reload, both answers tried with the date still conditional, removal and undo,
+English, the read-only view).
 
 ## Open points
 
-- A question is written in the plan data; there is no form to add one yet (the example carries its own).
+- A question cannot be edited once saved: it is removed and added again.
 - "After" is one moment given with the question, not a range.
 - The answer tried is not recorded: once the real answer arrives, the lead moves the awaited task or marks it done.
 - The hourly notices do not mention open questions.
