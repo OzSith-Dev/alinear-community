@@ -17,6 +17,9 @@ only when the two answers lead to different recommendations for the promised dat
   same recommendation even if the work ends at different moments within the date.
 - Until there is an answer the promised date is shown as conditional, with the viable date and the reason of each
   answer. An answer can be tried and taken back on the screen as often as wanted: nothing is written to the plan.
+- Trying an answer is not having it. While one is tried, only its scenario shows its result, named as hypothetical;
+  the promised date in the header of the card stays conditional, whichever answer is tried, until the question is
+  closed.
 - A question is closed when the awaited task is marked as done or its commitment is removed.
 
 ## The worked case (invented data)

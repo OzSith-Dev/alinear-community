@@ -56,7 +56,8 @@ export function VigiaView({ store, vigia, now, t, lang, onGoTo }: { store: PlanS
   const held = shown?.result.holds ?? [];
   const starts = shown?.result.starts ?? [];
   const questions = shown?.result.questions ?? [];
-  // The answer being tried lives on this screen only: it is never written to the plan.
+  // The answer being tried lives on this screen only: it is never written to the plan, and it only changes what
+  // the question shows. The promised date of the card stays conditional until the question itself is closed.
   const [tried, setTried] = useState<Record<string, AnswerId>>({});
   const addGain = (g: Gain) => {
     let ok = false;
@@ -213,9 +214,9 @@ export function VigiaView({ store, vigia, now, t, lang, onGoTo }: { store: PlanS
             </div>
           ))}
         </div>
-        <p className="vg-deadline" data-part="date">{answer === null
-          ? t("vgQDateCond", { yes: deliveryText(q.before, q.promised), no: deliveryText(q.after, q.promised) })
-          : t("vgQDateAnswered", { date: deliveryText(answer === "before" ? q.before : q.after, q.promised) })}</p>
+        {answer === null
+          ? <p className="vg-deadline" data-part="date">{t("vgQDateCond", { yes: deliveryText(q.before, q.promised), no: deliveryText(q.after, q.promised) })}</p>
+          : <p className="vg-deadline" data-part="date" data-hypothetical={answer}>{t("vgQDateAnswered", { date: deliveryText(answer === "before" ? q.before : q.after, q.promised) })} <span className="small block">{t("vgQStillConditional")}</span></p>}
         <p className="small muted">{t("vgQNothingSaved")} {t("vgQSavedAssumes", { date: whenText(lang, task.get(q.question.taskId)?.startNoEarlierThan ?? q.question.threshold) })}</p>
       </div>
     );
@@ -274,8 +275,9 @@ export function VigiaView({ store, vigia, now, t, lang, onGoTo }: { store: PlanS
         const best = a.status === "at_risk" ? a.options.find((o) => o.keepsPromise) : undefined;
         const first = best && (best.kind === "reassign" || best.kind === "share") ? best : undefined;
         const mine = questions.filter((q) => q.question.commitmentId === c.id);
-        // While an answer that changes the recommendation is still to come, the date is not a firm one.
-        const waiting = mine.some((q) => q.ask && !tried[q.question.id]);
+        // While an answer that changes the recommendation is still to come, the date is not a firm one. Trying an
+        // answer on the screen is not having it: only the real answer, recorded in the plan, closes the question.
+        const waiting = mine.some((q) => q.ask);
         return (
           <section key={c.id} className={`vg-card ${waiting && tone === "fine" ? "ask" : tone}`} data-commitment={c.id} data-date={waiting ? "conditional" : "firm"}>
             <header>

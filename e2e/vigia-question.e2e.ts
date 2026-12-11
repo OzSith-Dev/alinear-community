@@ -15,17 +15,25 @@ async function openVigia(page: Page, plan: unknown): Promise<void> {
 }
 const saved = (page: Page) => page.evaluate((key) => localStorage.getItem(key), KEY);
 
-test("the question that changes the plan: the date is conditional, both answers are explained and can be tried again without touching the plan", async ({ page }) => {
+test("the question that changes the plan: the promised date stays conditional before, while either answer is tried and after undoing; only the scenario shows its hypothetical result", async ({ page }) => {
   const { plan } = questionCase("es");
   await openVigia(page, plan);
   const before = await saved(page);
 
   const card = page.locator(".vg-card").first();
   const q = card.locator(".vg-question");
+  /** The notice of the header, as the lead reads it: it must be on screen whatever is being tried. */
+  const conditional = async (): Promise<void> => {
+    await expect(card).toHaveAttribute("data-date", "conditional");
+    await expect(card.locator(".vg-kicker")).toHaveText("Depende de una respuesta");
+    await expect(card.locator("header")).toContainText("vie, 15 ene, 16:00 · condicional hasta tener la respuesta");
+    await expect(card.locator("header em")).toBeVisible();
+    await expect(card.locator(".vg-kicker")).not.toHaveText("En plazo");
+  };
+
+  // Before trying anything.
   await expect(q).toHaveAttribute("data-state", "open");
-  await expect(card).toHaveAttribute("data-date", "conditional");
-  await expect(card.locator(".vg-kicker")).toHaveText("Depende de una respuesta");
-  await expect(card.locator("header")).toContainText("vie, 15 ene, 16:00 · condicional hasta tener la respuesta");
+  await conditional();
   await expect(q).toContainText("¿El cliente aprueba el diseño antes del martes a las 14:00?");
 
   // Yes: it fits, Friday holds as it is.
@@ -42,34 +50,61 @@ test("the question that changes the plan: the date is conditional, both answers 
   await expect(no.locator('[data-part="recommendation"]')).toContainText("Sumar a Beto Díaz: toma 8 h de Ana Rojas");
   await expect(q.locator('[data-part="date"]')).toContainText("Fecha condicional: vie, 15 ene, 16:00 si es sí · vie, 15 ene, 16:00 solo con el cambio propuesto (sin cambiar nada, lun, 18 ene, 18:00) si es no.");
 
-  // Trying "no": only that answer stays, the date stops being conditional, and nothing is written.
+  // Trying "no": only that scenario stays, with its result named as hypothetical. The header does not move.
   await no.getByRole("button", { name: "Probar esta respuesta" }).click();
   await expect(q).toHaveAttribute("data-state", "after");
   await expect(q.locator("[data-answer]")).toHaveCount(1);
-  await expect(card).toHaveAttribute("data-date", "firm");
-  await expect(q.locator('[data-part="date"]')).toContainText("Con esta respuesta la fecha es: vie, 15 ene, 16:00 solo con el cambio propuesto");
+  await expect(q.locator('[data-part="date"]')).toHaveAttribute("data-hypothetical", "after");
+  await expect(q.locator('[data-part="date"]')).toContainText("Hipotético: con esta respuesta la fecha sería vie, 15 ene, 16:00 solo con el cambio propuesto (sin cambiar nada, lun, 18 ene, 18:00).");
+  await expect(q.locator('[data-part="date"]')).toContainText("La fecha prometida sigue condicional hasta tener la respuesta real.");
+  await conditional();
   expect(await saved(page)).toBe(before);
 
-  // Back to the question, then "yes", then back again: as often as wanted.
+  // Undoing it: both scenarios again, the header as it was.
   await q.getByRole("button", { name: "Volver a la pregunta" }).click();
   await expect(q).toHaveAttribute("data-state", "open");
-  await expect(card).toHaveAttribute("data-date", "conditional");
+  await expect(q.locator("[data-answer]")).toHaveCount(2);
+  await expect(q.locator('[data-part="date"]')).not.toHaveAttribute("data-hypothetical");
+  await conditional();
+  expect(await saved(page)).toBe(before);
+
+  // Trying "yes": even the answer that keeps Friday does not make the date firm, because nobody has answered yet.
   await q.locator('[data-answer="before"]').getByRole("button", { name: "Probar esta respuesta" }).click();
   await expect(q).toHaveAttribute("data-state", "before");
-  await expect(q.locator('[data-part="date"]')).toHaveText("Con esta respuesta la fecha es: vie, 15 ene, 16:00.");
+  await expect(q.locator("[data-answer]")).toHaveCount(1);
+  await expect(q.locator('[data-part="date"]')).toHaveAttribute("data-hypothetical", "before");
+  await expect(q.locator('[data-part="date"]')).toContainText("Hipotético: con esta respuesta la fecha sería vie, 15 ene, 16:00.");
+  await expect(q.locator('[data-part="date"]')).toContainText("La fecha prometida sigue condicional hasta tener la respuesta real.");
+  await conditional();
+  expect(await saved(page)).toBe(before);
+
+  // Undone again, and after a reload the plan is the one that was saved: nothing of the trials was kept.
   await q.getByRole("button", { name: "Volver a la pregunta" }).click();
   await expect(q.locator("[data-answer]")).toHaveCount(2);
+  await conditional();
+  expect(await saved(page)).toBe(before);
+  await page.reload();
+  await page.locator(".top .tabs button", { hasText: "Vigía" }).click();
+  await expect(page.locator(".app")).toHaveAttribute("data-vigia", "ready", { timeout: 15_000 });
+  await expect(q).toHaveAttribute("data-state", "open");
+  await conditional();
   expect(await saved(page)).toBe(before);
 });
 
 test("when both answers lead to the same recommendation Vigía does not ask and the date is firm", async ({ page }) => {
   await openVigia(page, questionCase("es", true).plan);
+  const start = await saved(page);
   const card = page.locator(".vg-card").first();
   await expect(card).toHaveAttribute("data-date", "firm");
   await expect(card.locator(".vg-kicker")).toHaveText("En plazo");
   await expect(card.locator(".vg-question")).toHaveCount(0);
   await expect(card.getByRole("button", { name: "Probar esta respuesta" })).toHaveCount(0);
   await expect(card.locator('[data-state="same"]')).toContainText("la recomendación es la misma con cualquiera de las dos respuestas");
+  await expect(card.locator("header")).toContainText("Prometido: vie, 15 ene, 16:00");
+  await expect(card.locator("header")).not.toContainText("condicional");
+  await expect(card.locator("header em")).toHaveCount(0);
+  await expect(card.locator('[data-part="date"]')).toHaveCount(0);
+  expect(await saved(page)).toBe(start);
 });
 
 test("the example with a question can be loaded from an empty Vigía", async ({ page }) => {
