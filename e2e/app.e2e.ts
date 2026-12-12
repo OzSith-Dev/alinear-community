@@ -311,7 +311,7 @@ test("Vigía compares adding a person with starting earlier with the same team, 
   await page.goto("/");
   const enter = page.getByRole("button", { name: "Try it now, no account" }).first();
   if (await enter.isVisible().catch(() => false)) await enter.click();
-  await page.locator(".top .tabs button", { hasText: "Vigía" }).click();
+  await page.locator(".top .tabs button", { hasText: "Lookout" }).click();
   const options = page.locator(".vg-gains .solution");
   await expect(page.locator(".vg-gains .vg-options h4")).toContainText("Customer portal · ends today on Fri 15 Jan, 16:00");
   // The build waits for a date the team chose: it is listed as a flexible wait, which is why it can be brought forward.
@@ -345,7 +345,7 @@ test("Vigía compares adding a person with starting earlier with the same team, 
 
 test("Vigía warns while there is still a way out, and approving it leaves the protected commitment alone", async ({ page }) => {
   await openSample(page);
-  await page.getByRole("button", { name: "Vigía" }).click();
+  await page.getByRole("button", { name: "Lookout" }).click();
   page.once("dialog", (d) => void d.accept());
   await page.getByRole("button", { name: "Load the example" }).click();
   const delivery = page.locator(".vg-card").nth(0), migration = page.locator(".vg-card").nth(1);
@@ -374,7 +374,7 @@ test("Vigía warns while there is still a way out, and approving it leaves the p
   await expect(page.locator('.vg-holds [data-hold="at_risk"]')).toContainText("Customer portal");
   await expect(page.locator(".vg-gains .solution")).toHaveCount(0);
   await expect(delivery.locator(".solution")).toHaveCount(4);
-  await expect(page.locator(".top .tabs button", { hasText: "Vigía" }).locator(".count")).toHaveText("1");
+  await expect(page.locator(".top .tabs button", { hasText: "Lookout" }).locator(".count")).toHaveText("1");
   // Asking about a date saves nothing.
   await page.locator(".vg-form select").selectOption({ label: "Friday delivery" });
   await page.locator('.vg-form input[type="date"]').fill("2027-01-18");
