@@ -23,7 +23,7 @@ test("an option seen at 09:00:50 and clicked at 09:01:01, before the screen is r
   delete real.demoNow;
   await page.clock.setFixedTime(new Date("2027-01-12T09:00:50-03:00"));
   await openPlan(page, real);
-  await page.locator(".top .tabs button", { hasText: "Vigía" }).click();
+  await page.locator(".top .tabs button", { hasText: "Lookout" }).click();
   await expect(page.locator(".app")).toHaveAttribute("data-vigia", "ready");
   const delivery = page.locator(".vg-card").nth(0);
   const first = delivery.locator(".solution").first();
@@ -51,7 +51,7 @@ test("the same click at 09:00:59 applies it: the clock of the click decides, not
   delete real.demoNow;
   await page.clock.setFixedTime(new Date("2027-01-12T09:00:50-03:00"));
   await openPlan(page, real);
-  await page.locator(".top .tabs button", { hasText: "Vigía" }).click();
+  await page.locator(".top .tabs button", { hasText: "Lookout" }).click();
   await expect(page.locator(".app")).toHaveAttribute("data-vigia", "ready");
   const first = page.locator(".vg-card").nth(0).locator(".solution").first();
   await page.clock.setFixedTime(new Date("2027-01-12T09:00:59-03:00"));
@@ -72,7 +72,7 @@ test("with 180 tasks the screen can be used while Vigía works, and nothing from
   await expect(page.locator(".app")).toHaveAttribute("data-vigia", "ready", { timeout: 30_000 });
 
   // A change that makes Vigía work again.
-  await page.locator(".top .tabs button", { hasText: "Vigía" }).click();
+  await page.locator(".top .tabs button", { hasText: "Lookout" }).click();
   await expect(page.locator(".vg-card").first()).toBeVisible();
   const reset = await page.evaluate(() => { const w = window as unknown as { longTasks: number[] }; w.longTasks = []; return true; });
   expect(reset).toBe(true);
@@ -104,7 +104,7 @@ test("with 180 tasks the screen can be used while Vigía works, and nothing from
   console.log(`SCALE-E2E tab opened in ${opened} ms while Vigía worked; longest main-thread task meanwhile ${Math.round(longest)} ms`);
   expect(opened).toBeLessThan(1500);
   expect(longest).toBeLessThan(1000);
-  await page.locator(".top .tabs button", { hasText: "Vigía" }).click();
+  await page.locator(".top .tabs button", { hasText: "Lookout" }).click();
   await expect(page.locator(".vg-working")).toHaveCount(0);
   await expect(page.locator(".vg-card .solution button").first()).toBeEnabled();
 });

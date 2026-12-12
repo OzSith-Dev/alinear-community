@@ -31,7 +31,7 @@ export interface QuestionCaseIds { ana: string; beto: string; carla: string; del
 export function questionCase(lang: "en" | "es" = "es", quiet = false): { plan: Plan; ids: QuestionCaseIds } {
   const es = lang === "es";
   const n = {
-    plan: es ? "Caso Vigía: la pregunta que cambia el plan" : "Vigía case: the question that changes the plan",
+    plan: es ? "Caso Vigía: la pregunta que cambia el plan" : "Lookout case: the question that changes the plan",
     project: es ? "Portal de clientes" : "Customer portal",
     delivery: es ? "Entrega del viernes" : "Friday delivery",
     approval: es ? "Aprobación del diseño por el cliente" : "Client approves the design",

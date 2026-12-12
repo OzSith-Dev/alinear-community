@@ -17,7 +17,7 @@ export interface GainsCaseIds { ana: string; beto: string; carla: string; a: str
 export function gainsCase(lang: "en" | "es" = "es"): { plan: Plan; ids: GainsCaseIds } {
   const es = lang === "es";
   const n = {
-    plan: es ? "Caso Vigía: terminar antes" : "Vigía case: deliver sooner",
+    plan: es ? "Caso Vigía: terminar antes" : "Lookout case: deliver sooner",
     a: es ? "Portal de clientes" : "Customer portal", b: es ? "Bodega" : "Warehouse",
     model: es ? "Modelo de datos" : "Data model", build: es ? "Construcción" : "Build", inventory: es ? "Inventario" : "Inventory",
     developer: es ? "Analista Programador" : "Developer", designer: es ? "Diseñadora UX" : "UX designer",

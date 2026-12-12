@@ -28,7 +28,7 @@ const task = (plan: Plan, name: string): string => plan.input.tasks.find((t) => 
 export function vigiaCase(lang: "en" | "es" = "es"): { plan: Plan; ids: CaseIds } {
   const es = lang === "es";
   const n = {
-    plan: es ? "Caso Vigía: dos proyectos, un equipo" : "Vigía case: two projects, one team",
+    plan: es ? "Caso Vigía: dos proyectos, un equipo" : "Lookout case: two projects, one team",
     a: es ? "Portal de clientes" : "Customer portal", b: es ? "Migración de bodega" : "Warehouse migration",
     delivery: es ? "Entrega del viernes" : "Friday delivery", payments: es ? "Integración de pagos" : "Payments integration",
     acceptance: es ? "Pruebas de aceptación" : "Acceptance tests", migration: es ? "Migración de datos" : "Data migration",

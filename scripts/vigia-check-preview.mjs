@@ -21,7 +21,7 @@ try {
   await p.locator('input[type="password"]').fill(user.password);
   await p.locator('input[type="password"]').press("Enter");
   await p.getByRole("button", { name: "New plan", exact: true }).first().click();
-  await p.getByRole("button", { name: "Vigía" }).click();
+  await p.getByRole("button", { name: "Lookout" }).click();
   p.once("dialog", (d) => void d.accept());
   await p.getByRole("button", { name: "Load the example" }).click();
   const delivery = p.locator(".vg-card").nth(0);
