@@ -202,6 +202,82 @@ npm run demo:question   # Vigía's question that changes the plan: both answers 
 Without a backend the app runs in local mode, which is the full product minus accounts. To run with the backend
 (sign-in and cloud saving) on your machine or in your own AWS account, see [docs/deploy.md](docs/deploy.md).
 
+## Cómo correr en local
+
+Esta sección repite en español los pasos de [Run it locally](#run-it-locally) y agrega las variables que usa cada
+parte. Todo sale de `package.json`, `amplify.jsonc`, los archivos `vite.config.ts` y [docs/deploy.md](docs/deploy.md).
+
+### Requisitos
+
+- Node.js 24 o superior (`engines` en `package.json`) y npm, que instala los espacios de trabajo `apps/*` y
+  `packages/*`.
+- Solo para el backend local (inicio de sesión y guardado en la nube): Docker y la AWS CLI con los comandos
+  `amplifygen3`, con sesión iniciada.
+- Solo para las pruebas de navegador: Chromium de Playwright (`npx playwright install chromium`, una vez).
+
+### Instalación
+
+```bash
+npm install          # o npm ci, como hace la integración continua
+```
+
+### Arranque
+
+```bash
+npm run dev          # la app web en http://localhost:5173, en modo local: el plan se guarda en el navegador
+```
+
+Sin backend la app corre en modo local, que es el producto completo sin cuentas. No necesita ninguna variable.
+
+Para el servidor de `apps/api` (avisos por correo, borradores con IA y la revisión horaria de Vigía):
+
+```bash
+npm run dev:api      # compila apps/api y lo levanta en http://127.0.0.1:3001
+```
+
+Para correr con el backend en tu equipo (inicio de sesión y planes en la nube):
+
+```bash
+aws amplifygen3 local run
+```
+
+Ese comando levanta el backend en Docker, aplica las migraciones de `migrations/` y arranca la app web con las dos
+variables del backend ya definidas.
+
+### Variables
+
+Este repositorio no trae un archivo `.env.example`; los nombres siguientes salen del código. Ninguna es necesaria para
+el modo local.
+
+| Variable | Dónde se usa | Para qué |
+|---|---|---|
+| `AMPLIFY_BACKEND_URL` | `apps/web` (al compilar) y `apps/api` | Dirección del backend. Sin ella, la web corre en modo local. |
+| `AMPLIFY_BACKEND_PUBLISHABLE_KEY` | `apps/web` (al compilar) y `apps/api` | Clave publicable del backend (pública por diseño). |
+| `MAIL_FROM` | `apps/api` | Remitente de los avisos, de un dominio verificado en Amazon SES. |
+| `PUBLIC_URL` | `apps/api` | Dirección del sitio, para los enlaces personales de los avisos. |
+| `MAIL_DRY_RUN` | `apps/api` | Con `1`, imprime los avisos en vez de enviarlos. |
+| `AI_MODEL` | `apps/api` | Id del modelo de Amazon Bedrock para los borradores con IA. Sin ella, el botón no aparece. |
+| `VIGIA_CRON_KEY` | `apps/api` | Secreto de la revisión horaria de Vigía (mínimo 24 caracteres). Sin ella, el endpoint queda apagado. |
+| `PORT` y `HOST` | `apps/api` | Puerto y dirección donde escucha el servidor (por defecto `3001` y `127.0.0.1`). |
+| `SMTP_USERNAME` y `SMTP_PASSWORD` | `amplify.jsonc` | Secretos de los entornos `preview` y `production` en AWS, para los correos de inicio de sesión. No se usan en local. |
+
+El envío por SES y las llamadas a Bedrock usan además un rol de AWS con permiso para `ses:SendEmail` y
+`bedrock:InvokeModel`. Cómo se entregan esas credenciales al correr `apps/api` en tu equipo (perfil de la AWS CLI u
+otro medio) no está documentado en el repositorio: queda pendiente.
+
+### Pruebas
+
+```bash
+npm test             # pruebas del motor y del modelo del plan (Vitest)
+npm run typecheck    # revisión de tipos de todos los espacios de trabajo
+npm run build        # compilación: el sitio en apps/web/dist y el servidor en apps/api/dist
+npm run test:e2e     # pruebas de navegador sobre la app compilada en modo local (requiere npm run build antes)
+```
+
+Las pruebas de navegador levantan la app compilada en el puerto 4317 (`playwright.config.ts`). Para ver el motor y
+Vigía en la terminal están `npm run demo:engine`, `npm run demo:vigia`, `npm run demo:gains` y
+`npm run demo:question`.
+
 ## Origin and license
 
 Alinear Community is a new application: it was first published in December 2026, and this repository's history starts
